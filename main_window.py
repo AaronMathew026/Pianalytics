@@ -1,29 +1,11 @@
 import tkinter as tk
-from tkinter import ttk
-from tkinter import filedialog
-from tkinter import messagebox
+from tkinter import ttk, filedialog, messagebox
 from game_modes import Game_Select
 from MIDI_player import music_player
 import time
 import random
 class MainWindow(tk.Tk):
     def __init__(self):
-
-
-        # self.style = ttk.Style()
-        # self.style.configure(
-        #     "Custom.TButton",
-        #     font = ("Helvetica",12,"bold"),
-        #     foreground = "blue",
-        #     padding = 10
-
-        # )
-        # self.style.map(
-        #     "Custom.TButton",
-        #     foreground = [("pressed","white"),("active","red")],
-        #     background = [("pressed","#333"),("active","#ddd")]
-
-        # )
         self.button_font = ("Helvetica",16)
         self.game_select = Game_Select()
         super().__init__()
@@ -67,6 +49,26 @@ class MainWindow(tk.Tk):
         self.midi_play_button = tk.Button(self.start_window, text="MIDI Playback", command=self.midi_play_window)
         self.midi_play_button.config(width=25, height=2)
         self.midi_play_button.pack(pady=10)
+
+        self.chord_practice_button = tk.Button(self.start_window,text = "Chord Practice",command = self.chord_practice_window , font = self.button_font)
+        self.chord_practice_button.config(width=25,height = 2)
+        self.chord_practice_button.pack(pady= 10)
+    def chord_practice_window(self):
+        self.start_window.destroy()
+        self.chord_window = tk.Toplevel(self)
+        self.chord_window.title("Chord Practice")
+        self.chord_window.geometry("800x600")
+
+        self.chord_window_label = tk.Label(self.chord_window, text="Chord Practice Mode", font=("Helvetica", 14))
+        self.chord_window_label.pack(pady=20)
+        
+        self.game_start_button = tk.Button(self.chord_window, text="Start Chord Practice", command=self.game_select.chord_practice)
+        self.game_start_button.config(width=25, height=2)
+        self.game_start_button.pack(pady=10)
+
+
+
+        pass
 
     def test_window(self):
         
