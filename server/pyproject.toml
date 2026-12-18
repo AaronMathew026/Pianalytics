@@ -19,6 +19,8 @@ dev = [
 ]
 # Browser automation used only to record the visualiser evidence (screenshots, frame timings).
 evidence = ["playwright>=1.44"]
+# Building the piano samples in web/public/piano from the Salamander FLACs (server/scripts/build_piano_samples.py).
+assets = ["numpy>=1.26", "soundfile>=0.12"]
 
 [build-system]
 requires = ["setuptools>=68"]
