@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .guide import LADDER_PERCENTS, MAX_SECTION_BARS, MIN_SECTION_BARS, Guide, validate_guide
+from .guide import LADDER_PERCENTS, MAX_CHUNK_BARS, MAX_SECTION_BARS, MIN_SECTION_BARS, Guide, validate_guide
 from .score import Note, Score
 from .theory import midi_note_to_name
 
@@ -181,6 +181,83 @@ def split_sections(feats: list[BarFeatures]) -> list[tuple[int, int]]:
         out.append((prev[j] + 1, j))
         j = prev[j]
     return out[::-1]
+
+
+def split_chunks(feats: list[BarFeatures], first: int, last: int) -> list[tuple[int, int]]:
+    """Partition one section into mini-sections of 1-4 bars: about two bars each, a bar on its own where the
+    section's difficulty spikes, cut where a phrase breathes (held notes, texture changes)."""
+    n = last - first + 1
+    scores = [f.score for f in feats[first - 1:last]]
+    mean = sum(scores) / n
+    spikes = {first + k for k, v in enumerate(scores) if v > 0 and v >= 1.5 * mean}
+    INF = float("inf")
+    best = [INF] * (n + 1)
+    prev = [0] * (n + 1)
+    best[0] = 0.0
+    for j in range(1, n + 1):
+        for length in range(1, min(MAX_CHUNK_BARS, j) + 1):
+            i = j - length
+            if best[i] == INF:
+                continue
+            target = 1 if any(first + k in spikes for k in range(i, j)) else 2
+            end_bonus = 0.0 if j == n else min(2.5, _boundary_strength(feats, first - 2 + j)) * 0.4
+            cost = best[i] + 0.5 - end_bonus + 0.6 * abs(length - target)
+            if cost < best[j]:
+                best[j], prev[j] = cost, i
+    out = []
+    j = n
+    while j > 0:
+        out.append((first + prev[j], first + j - 1))
+        j = prev[j]
+    return out[::-1]
+
+
+def _hard_spot(f: BarFeatures) -> str | None:
+    """What makes a bar hard, as "<what>. <what to do>." (None for a bar with nothing notable)."""
+    for h, name in (("R", "Right"), ("L", "Left")):
+        if f.run_notes[h] >= RUN_MIN:
+            return f"{name} hand runs: keep the fingers close to the keys and pass the thumb under early."
+        if f.leaps[h]:
+            return f"{name} hand leaps up to {f.max_leap[h]} semitones: look at the landing note first and travel early."
+        if f.stretch[h] > 12:
+            return f"{name} hand stretches {f.stretch[h]} semitones: open the hand from the wrist and keep it loose."
+    if f.polyrhythm:
+        return "Three against two: tap the two rhythms on your lap before you play them."
+    if f.independence > 0.6:
+        return "The hands move in different rhythms: count out loud and play each hand alone first."
+    return None
+
+
+def _first_note_names(score: Score, first: int, last: int) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for n in score.notes:  # sorted by start
+        if first <= n.bar <= last and n.hand not in out:
+            out[n.hand] = midi_note_to_name(n.pitch, True)
+    return out
+
+
+def _chunk_tip(score: Score, feats: list[BarFeatures], first: int, last: int) -> str:
+    """One specific sentence for a mini-section: its hardest spot and what to do, else where the hands start."""
+    worst = max(feats[first - 1:last], key=lambda f: f.score)
+    spot = _hard_spot(worst) if worst.score > 0 else None
+    if spot:
+        return f"Bar {worst.bar}. {spot}"[:200]
+    names = _first_note_names(score, first, last)
+    span = f"bar {first}" if first == last else f"bars {first}-{last}"
+    if "R" in names and "L" in names:
+        return f"Right hand starts on {names['R']}, left hand on {names['L']}: keep the pulse even through {span}."
+    if names:
+        hand, name = next(iter(names.items()))
+        return f"{'Right' if hand == 'R' else 'Left'} hand only, starting on {name}: keep the pulse even through {span}."
+    return f"Rest through {span}: count it so the next entry lands on time."
+
+
+def _intro(first: int, last: int, chunks: list[tuple[int, int]], cands: list["_Candidate"]) -> str:
+    size = "a bar" if all(a == b for a, b in chunks) else "a bar or two"
+    text = f"Bars {first}-{last}, learnt in {len(chunks)} mini-section{'s' if len(chunks) != 1 else ''} of about {size} each."
+    if cands:
+        text += f" The thing to get right: {cands[0].description[0].lower()}{cands[0].description[1:]}"
+    return text[:500]
 
 
 # -- problems, drills, fingering ---------------------------------------------------------------------
@@ -360,11 +437,13 @@ def build_fallback_guide(score: Score, sha256: str, source_file: str, notes: str
                      "description": c.description[:240]} for c in cands]
         drills = [_drill(sid, k, c) for k, c in enumerate(cands)]
         fingering = [fg for c in cands if (fg := _fingering(score, c))]
+        chunks = split_chunks(feats, first, last)
         sections.append({
             "id": sid, "first_bar": first, "last_bar": last, "summary": _summary(first, last, cands),
-            "difficulty": difficulty, "problems": problems, "fingering": fingering[:4],
+            "intro": _intro(first, last, chunks, cands), "difficulty": difficulty, "problems": problems, "fingering": fingering[:4],
             "tempo_ladder": [{"percent": p, "bpm": round(bpm * p / 100, 1)} for p in LADDER_PERCENTS],
             "drills": drills,
+            "chunks": [{"first_bar": a, "last_bar": b, "tip": _chunk_tip(score, feats, a, b)} for a, b in chunks],
         })
     ranked = sorted(feats, key=lambda f: -f.score)[:8]
     hardest = [{"bar": f.bar, "score": round(f.score / max_score, 3), "reasons": f.reasons()} for f in ranked if f.score > 0]

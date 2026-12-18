@@ -98,3 +98,22 @@ def test_guide_must_match_piece():
         validate_guide(guide(), sha256="b" * 64)
     with pytest.raises(GuideError, match="covers 16 bars"):
         validate_guide(guide(), bars=12)
+
+
+def test_mini_sections_are_optional_and_must_tile_their_section():
+    g = guide()
+    validate_guide(g)  # guides written before mini-sections existed stay valid
+    g["sections"][0]["intro"] = "A bright opening; keep the runs even."
+    g["sections"][0]["chunks"] = [{"first_bar": 1, "last_bar": 2, "tip": "Thumb under on F."},
+                                  {"first_bar": 3, "last_bar": 6, "tip": "Bass leaps: look first."},
+                                  {"first_bar": 7, "last_bar": 8, "tip": "Hold the last chord."}]
+    assert [c.last_bar for c in validate_guide(g).sections[0].chunks] == [2, 6, 8]
+    for chunks, message in (
+        ([{"first_bar": 1, "last_bar": 2, "tip": "x"}, {"first_bar": 4, "last_bar": 8, "tip": "x"}], "should start at bar 3"),
+        ([{"first_bar": 1, "last_bar": 5, "tip": "x"}, {"first_bar": 6, "last_bar": 8, "tip": "x"}], "longer than 4 bars"),
+        ([{"first_bar": 1, "last_bar": 4, "tip": "x"}], "end at bar 4"),
+    ):
+        bad = copy.deepcopy(g)
+        bad["sections"][0]["chunks"] = chunks
+        with pytest.raises(GuideError, match=message):
+            validate_guide(bad)

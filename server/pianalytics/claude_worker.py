@@ -19,6 +19,7 @@ on the default model, more for long pieces.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -90,7 +91,9 @@ def run_claude(prompt: str, schema: dict | None, timeout: float, model: str | No
 # -- the guide run ------------------------------------------------------------------------------------
 def guide_output_schema() -> dict:
     """What Claude writes: sections and hardest bars. Piece facts and generator are filled in by the app."""
-    full = Guide.model_json_schema()
+    full = copy.deepcopy(Guide.model_json_schema())
+    section = full["$defs"]["Section"]
+    section["required"] = sorted(set(section.get("required", [])) | {"intro", "chunks"})  # optional in stored guides, asked of the model
     return {
         "type": "object",
         "properties": {"sections": full["properties"]["sections"], "hardest_bars": full["properties"]["hardest_bars"]},
@@ -149,10 +152,16 @@ Rules for the guide:
   (pitches as MIDI numbers in playing order, fingers 1-5, one per pitch); a tempo ladder of exactly 50%, 70%, 100%
   with bpm = percent x the section's written tempo; one to four drills, each tied to a problem index, at most four
   bars long, with hands and a ladder tempo.
+- Per section, for the step-by-step lesson: an intro of two or three sentences to the student (the section's character
+  and the one thing to get right); and chunks: mini-sections of 1 to 4 bars that tile the section exactly, in order
+  (the first starts at the section's first bar, the last ends at its last bar), cut at sub-phrase boundaries, a bar on
+  its own around the hardest spot. The student learns each chunk note by note, then in time, then joins the section up.
+  Each chunk has one tip (at most 200 characters) naming the notes, fingers or hand movement to watch in those bars.
 - hardest_bars: up to 8 bars, score 1.0 for the hardest, with short reasons.
 - Be specific to these notes; no generic advice. Problems, fingering and drills must lie inside their section.
 
-A rule-based analyser produced this draft. Improve it: better phrase boundaries, more precise problems, real fingering.
+A rule-based analyser produced this draft. Improve it: better phrase boundaries, more precise problems, real fingering,
+chunk tips a teacher would give.
 {draft_json}
 
 Bars (measured features, then the notes):

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 SCHEMA_VERSION = "1.0"
 MIN_SECTION_BARS = 4
 MAX_SECTION_BARS = 16
+MAX_CHUNK_BARS = 4  # mini-sections: the passages a section is learnt in, one at a time
 LADDER_PERCENTS = (50, 70, 100)
 
 ProblemType = Literal[
@@ -107,16 +108,27 @@ class Drill(_Model):
     tempo_percent: Literal[50, 70, 100]
 
 
+class Chunk(_Model):
+    """A mini-section: one to four bars the learner takes note by note, then in time, before joining them up."""
+    first_bar: int = Field(ge=1)
+    last_bar: int = Field(ge=1)
+    tip: str = Field(min_length=1, max_length=200, description="one specific sentence: notes, fingers or the hand movement to watch")
+
+
 class Section(_Model):
     id: str = Field(pattern=r"^s\d+$")
     first_bar: int = Field(ge=1)
     last_bar: int = Field(ge=1)
     summary: str = Field(min_length=1, max_length=300)
+    intro: str | None = Field(default=None, max_length=500,
+                              description="two or three sentences to the learner: the section's character and the one thing to get right")
     difficulty: int = Field(ge=1, le=5)
     problems: list[Problem] = Field(min_length=2, max_length=3)
     fingering: list[Fingering] = Field(default_factory=list)
     tempo_ladder: list[TempoStep] = Field(min_length=3, max_length=3)
     drills: list[Drill] = Field(min_length=1, max_length=6)
+    chunks: list[Chunk] = Field(default_factory=list, max_length=16,
+                                description="mini-sections of 1-4 bars that tile the section, in order")
 
     @property
     def bar_count(self) -> int:
@@ -141,6 +153,17 @@ class Section(_Model):
         for f in self.fingering:
             if not self.first_bar <= f.bar <= self.last_bar:
                 raise ValueError(f"{self.id}: fingering for bar {f.bar} outside the section")
+        if self.chunks:
+            expected = self.first_bar
+            for c in self.chunks:
+                if c.first_bar != expected or c.last_bar < c.first_bar:
+                    raise ValueError(f"{self.id}: mini-section {c.first_bar}-{c.last_bar} should start at bar {expected}"
+                                     " (mini-sections tile the section in order)")
+                if c.last_bar - c.first_bar + 1 > MAX_CHUNK_BARS:
+                    raise ValueError(f"{self.id}: mini-section {c.first_bar}-{c.last_bar} is longer than {MAX_CHUNK_BARS} bars")
+                expected = c.last_bar + 1
+            if expected != self.last_bar + 1:
+                raise ValueError(f"{self.id}: mini-sections end at bar {expected - 1}, the section at {self.last_bar}")
         for d in self.drills:
             if d.problem >= len(self.problems):
                 raise ValueError(f"{self.id}: drill {d.id} points at a missing problem")
@@ -212,7 +235,7 @@ def json_schema() -> dict:
     schema["$id"] = "https://github.com/AaronMathew026/Pianalytics/schema/guide.schema.json"
     schema["description"] = (
         "Pianalytics learning guide v" + SCHEMA_VERSION + ". Cross-field rules (contiguous 4-16 bar sections "
-        "covering every bar, ladder bpm = percent x 100% bpm, bars inside their section) are enforced by "
+        "covering every bar, mini-sections of 1-4 bars tiling their section, ladder bpm = percent x 100% bpm, bars inside their section) are enforced by "
         "pianalytics.guide.validate_guide."
     )
     return schema

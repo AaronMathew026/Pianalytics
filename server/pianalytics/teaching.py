@@ -45,6 +45,7 @@ class Teacher:
         self._guide_lock = threading.RLock()  # first-guide creation: concurrent requests and the background job
         self._take_lock = threading.Lock()  # mastery and streak updates are read-modify-write
         self._queued: set[str] = set()
+        self._requested: dict[str, str | None] = {}  # piece -> model asked for by a queued or running guide run
 
     # -- model routing -------------------------------------------------------------------------------------
     def _role(self, role: str):
@@ -52,9 +53,14 @@ class Teacher:
         r = getattr(self.store.settings().routing, role)
         return bool(r.enabled and claude_binary()), (r.model or None)
 
-    def _call_model(self, role: str, prompt: str, schema: dict | None, timeout: float):
-        _, model = self._role(role)
+    def _call_model(self, role: str, prompt: str, schema: dict | None, timeout: float, model: str | None = None):
+        if model is None:
+            _, model = self._role(role)
         return self._run_claude(prompt, schema, timeout, model=model)
+
+    @staticmethod
+    def claude_available() -> bool:
+        return claude_binary() is not None
 
     # -- guides --------------------------------------------------------------------------------------------
     def guide(self, piece_id: str, queue_model: bool = True) -> Guide:
@@ -85,21 +91,35 @@ class Teacher:
         enabled, model = self._role("generator")
         return {"status": row.get("status", "pending"), "generator": row.get("generator"), "model": row.get("model"),
                 "error": row.get("error"), "cost_usd": row.get("cost_usd"), "updated_at": row.get("updated_at"),
-                "model_role_enabled": enabled, "routed_model": model, "queued": piece_id in self._queued}
+                "model_role_enabled": enabled, "queued": piece_id in self._queued,
+                "routed_model": self._requested.get(piece_id, model) if piece_id in self._queued else model,
+                "claude_available": self.claude_available()}
 
-    def queue_model_guide(self, piece_id: str) -> str:
-        enabled, _ = self._role("generator")
+    def queue_model_guide(self, piece_id: str, force: bool = False, model: str | None = None) -> str:
+        """Queue one background Claude Code run for the piece's guide.
+
+        Without ``force`` it runs only if the generator role is switched on in Settings (imports do this). With
+        ``force`` (the person chose "Claude Code writes the course" for this piece) it runs whenever a CLI is
+        available, with ``model`` if given, else the generator role's model. Returns off | unavailable |
+        already queued | queued.
+        """
+        enabled, routed = self._role("generator")
         if not enabled:
-            return "off"
+            if not force:
+                return "off"
+            if not self.claude_available():
+                return "unavailable"
         with self._lock:
             if piece_id in self._queued:
                 return "already queued"
             self._queued.add(piece_id)
+        use = model or routed
+        self._requested[piece_id] = use
         self.store.set_guide(piece_id, "pending")
-        self._pool.submit(self._model_guide_job, piece_id)
+        self._pool.submit(self._model_guide_job, piece_id, use)
         return "queued"
 
-    def _model_guide_job(self, piece_id: str) -> None:
+    def _model_guide_job(self, piece_id: str, model: str | None = None) -> None:
         try:
             self.store.set_guide(piece_id, "running")
             piece = self.store.piece(piece_id)
@@ -110,7 +130,7 @@ class Teacher:
             for _ in range(2):  # one retry, told what was wrong
                 reply = self._call_model("generator", prompt if error is None else
                                          prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
-                                         guide_output_schema(), GUIDE_TIMEOUT_S)
+                                         guide_output_schema(), GUIDE_TIMEOUT_S, model=model)
                 data = {"schema_version": "1.0", "piece": draft.piece.model_dump(),
                         "generator": {"kind": "claude", "model": reply.model, "created_at": _now(),
                                       "notes": "headless claude -p, generator role"},
@@ -134,6 +154,7 @@ class Teacher:
         finally:
             with self._lock:
                 self._queued.discard(piece_id)
+                self._requested.pop(piece_id, None)
 
     # -- section states ------------------------------------------------------------------------------------
     def states(self, piece_id: str, guide: Guide | None = None):

@@ -1,5 +1,35 @@
 {
   "$defs": {
+    "Chunk": {
+      "additionalProperties": false,
+      "description": "A mini-section: one to four bars the learner takes note by note, then in time, before joining them up.",
+      "properties": {
+        "first_bar": {
+          "minimum": 1,
+          "title": "First Bar",
+          "type": "integer"
+        },
+        "last_bar": {
+          "minimum": 1,
+          "title": "Last Bar",
+          "type": "integer"
+        },
+        "tip": {
+          "description": "one specific sentence: notes, fingers or the hand movement to watch",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Tip",
+          "type": "string"
+        }
+      },
+      "required": [
+        "first_bar",
+        "last_bar",
+        "tip"
+      ],
+      "title": "Chunk",
+      "type": "object"
+    },
     "Drill": {
       "additionalProperties": false,
       "properties": {
@@ -346,6 +376,20 @@
           "title": "Summary",
           "type": "string"
         },
+        "intro": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "two or three sentences to the learner: the section's character and the one thing to get right",
+          "title": "Intro"
+        },
         "difficulty": {
           "maximum": 5,
           "minimum": 1,
@@ -384,6 +428,15 @@
           "maxItems": 6,
           "minItems": 1,
           "title": "Drills",
+          "type": "array"
+        },
+        "chunks": {
+          "description": "mini-sections of 1-4 bars that tile the section, in order",
+          "items": {
+            "$ref": "#/$defs/Chunk"
+          },
+          "maxItems": 16,
+          "title": "Chunks",
           "type": "array"
         }
       },
@@ -466,5 +519,5 @@
   "type": "object",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AaronMathew026/Pianalytics/schema/guide.schema.json",
-  "description": "Pianalytics learning guide v1.0. Cross-field rules (contiguous 4-16 bar sections covering every bar, ladder bpm = percent x 100% bpm, bars inside their section) are enforced by pianalytics.guide.validate_guide."
+  "description": "Pianalytics learning guide v1.0. Cross-field rules (contiguous 4-16 bar sections covering every bar, mini-sections of 1-4 bars tiling their section, ladder bpm = percent x 100% bpm, bars inside their section) are enforced by pianalytics.guide.validate_guide."
 }

@@ -69,6 +69,9 @@ def test_prompt_and_schema():
     assert "bar 1 [4/4 120bpm]" in prompt and "R: " in prompt and "4 to 16 bars" in prompt
     schema = guide_output_schema()
     assert schema["required"] == ["sections", "hardest_bars"] and "Section" in schema["$defs"]
+    assert {"intro", "chunks"} <= set(schema["$defs"]["Section"]["required"])  # asked of the model, optional when stored
+    assert "intro" not in build_fallback_guide.__globals__["Guide"].model_json_schema()["$defs"]["Section"]["required"]
+    assert "mini-sections of 1 to 4 bars" in prompt
 
 
 # -- teacher: guides in the background ------------------------------------------------------------------
@@ -154,6 +157,59 @@ def test_model_failure_keeps_fallback(setup, monkeypatch):
     st = t.generation_status(piece.id)
     assert st["status"] == "failed" and st["error"].startswith("claude reported")
     assert t.guide(piece.id).generator.kind == "fallback"
+
+
+def test_forced_run_ignores_the_role_switch_and_uses_the_chosen_model(setup, monkeypatch):
+    store, piece, score = setup
+    t = Teacher(store, claude_runner=Recorder())
+    assert t.queue_model_guide(piece.id, force=True) == "unavailable"  # PIANALYTICS_CLAUDE=0: no CLI
+    monkeypatch.setenv("PIANALYTICS_CLAUDE", "1")
+    monkeypatch.setenv("PIANALYTICS_CLAUDE_BIN", "fake-claude")  # a CLI, but the generator role is off
+    better = build_fallback_guide(score, piece.sha256, piece.source_file)
+    out = {"sections": [s.model_dump() for s in better.sections], "hardest_bars": [h.model_dump() for h in better.hardest_bars]}
+    out["sections"][0]["chunks"][0]["tip"] = "Claude's tip."
+    runner = Recorder(ClaudeReply(out, None, "claude-sonnet-5-5", 0.2, 10))
+    t = Teacher(store, claude_runner=runner)
+    t.guide(piece.id, queue_model=False)
+    assert t.queue_model_guide(piece.id) == "off"  # not asked for: Settings decide
+    assert t.queue_model_guide(piece.id, force=True, model="sonnet") == "queued"
+    t.wait_idle()
+    assert runner.calls[0]["model"] == "sonnet"
+    g = t.guide(piece.id)
+    assert g.generator.kind == "claude" and g.sections[0].chunks[0].tip == "Claude's tip."
+    assert t.generation_status(piece.id)["claude_available"] is True
+
+
+def test_upload_choice_and_forced_regenerate_endpoints(tmp_path, monkeypatch):
+    data, _ = generate_test_piece(minutes=0.5)
+    client = TestClient(create_app(tmp_path / "a"))
+    assert client.get("/api/claude").json() == {"available": False, "role_enabled": False, "model": None}
+    up = client.post("/api/pieces?build=claude", files={"file": ("study.mid", data)}).json()
+    assert up["claude"] == "unavailable" and up["generation"]["generator"] == "fallback"
+    assert client.post("/api/pieces?build=magic", files={"file": ("study.mid", data)}).status_code == 422
+    assert client.post("/api/pieces?build=claude&model=rm%20-rf", files={"file": ("study.mid", data)}).status_code == 422
+
+    monkeypatch.setenv("PIANALYTICS_CLAUDE", "1")
+    monkeypatch.setenv("PIANALYTICS_CLAUDE_BIN", "fake-claude")
+    score = parse_midi(data)
+    good = build_fallback_guide(score, "0" * 64, "study.mid")
+    out = {"sections": [s.model_dump() for s in good.sections], "hardest_bars": [h.model_dump() for h in good.hardest_bars]}
+    runner = Recorder(*[ClaudeReply(out, None, "claude-opus-5-5", 0.3, 10) for _ in range(3)])
+    app = create_app(tmp_path / "b", claude_runner=runner)
+    client = TestClient(app)
+    assert client.get("/api/claude").json()["available"] is True
+    quick = client.post("/api/pieces?build=quick", files={"file": ("study.mid", data)}).json()
+    app.state.teacher.wait_idle()
+    assert quick["claude"] is None and runner.calls == []
+    pid = quick["piece"]["id"]
+    assert client.post(f"/api/pieces/{pid}/guide/regenerate").json() == {"model": "off"}  # no body: Settings decide
+    assert client.post(f"/api/pieces/{pid}/guide/regenerate", json={"force": True, "model": "opus"}).json() == {"model": "queued"}
+    app.state.teacher.wait_idle()
+    assert runner.calls[-1]["model"] == "opus"
+    st = client.get(f"/api/pieces/{pid}/guide").json()
+    assert st["generation"]["generator"] == "model" and st["guide"]["generator"]["kind"] == "claude"
+    again = client.post("/api/pieces?build=claude", files={"file": ("study.mid", data)}).json()
+    assert again["created"] is False and again["claude"] == "already written" and len(runner.calls) == 1
 
 
 # -- the whole loop: takes -> coach -> ladder -> mastery -> unlock -> review -> plan -> recap -> XP -----------

@@ -78,3 +78,23 @@ def test_fallback_guide_for_trivial_piece():
 def test_bar_heat(piece):
     heat = bar_heat(piece)
     assert len(heat) == 64 and max(heat) == 1.0 and min(heat) >= 0
+
+
+def test_fallback_guide_has_mini_sections_with_tips(piece):
+    guide = build_fallback_guide(piece, SHA, "study.mid")
+    for s in guide.sections:
+        assert s.intro and s.chunks and s.chunks[0].first_bar == s.first_bar and s.chunks[-1].last_bar == s.last_bar
+        assert all(1 <= c.last_bar - c.first_bar + 1 <= 4 and c.tip for c in s.chunks)
+    s2 = guide.section("s2")  # the runs phrase: its tips name the runs
+    assert any("runs" in c.tip for c in s2.chunks)
+
+
+def test_split_chunks_prefers_two_bars_and_isolates_a_spike(piece):
+    from pianalytics.analysis import split_chunks
+    feats = bar_features(piece)
+    chunks = split_chunks(feats, 1, 8)
+    assert chunks[0][0] == 1 and chunks[-1][1] == 8 and all(b - a + 1 <= 4 for a, b in chunks)
+    for f in feats[:8]:
+        f.score = 1.0
+    feats[4].score = 10.0  # bar 5 is far harder than the rest of the section
+    assert (5, 5) in split_chunks(feats, 1, 8)

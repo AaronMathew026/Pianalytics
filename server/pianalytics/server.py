@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -14,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from .playws import register_play_socket
-from .settings import ROLE_PURPOSE, ROLES, STRICTNESS
+from .settings import MODEL_NAME_PATTERN, ROLE_PURPOSE, ROLES, STRICTNESS
 from .store import DB_NAME, MAX_MIDI_BYTES, PieceError, Store
 from .teaching import Teacher
 
@@ -77,6 +78,13 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
             raise HTTPException(404, "no such piece")
         return piece
 
+    def _model_name(model) -> str | None:
+        if model in (None, ""):
+            return None
+        if not isinstance(model, str) or not re.fullmatch(MODEL_NAME_PATTERN, model):
+            raise HTTPException(422, "model: not a model name (letters, digits and . _ : / @ [ ] -)")
+        return model
+
     def _piece_progress(piece_id: str) -> dict:
         """Section map with mastery and the course's generation status (Library cards)."""
         guide = teacher.guide(piece_id, queue_model=False)
@@ -88,16 +96,33 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
 
     # -- pieces ---------------------------------------------------------------------------------------------
     @app.post("/api/pieces", status_code=201)
-    async def upload_piece(file: UploadFile):
+    async def upload_piece(file: UploadFile, build: str | None = None, model: str | None = None):
+        """``build``: how the course is written, as chosen in the upload dialog. ``claude``: the quick guide now and
+        a background Claude Code run (with ``model``, else the generator role's) to replace it; ``quick``: the
+        rule-based guide only. Left out: as Settings say (a Claude run only if the generator role is on)."""
+        if build not in (None, "claude", "quick"):
+            raise HTTPException(422, "build: claude or quick")
+        model = _model_name(model)
         data = await file.read(MAX_MIDI_BYTES + 1)
         try:
             piece, created = await run_in_threadpool(store.import_piece, data, file.filename or "piece.mid")
         except PieceError as exc:
             raise HTTPException(413 if "larger than" in str(exc) else 422, str(exc)) from None
-        guide = await run_in_threadpool(teacher.guide, piece.id)  # rule-based now; a model run queued if switched on
+        # the rule-based guide at once; a model run queued only if Settings say so and no choice was made
+        guide = await run_in_threadpool(teacher.guide, piece.id, build is None)
+        claude = None
+        if build == "claude":
+            row = await run_in_threadpool(store.guide, piece.id)
+            claude = ("already written" if not created and row and row.get("generator") == "model"
+                      else await run_in_threadpool(teacher.queue_model_guide, piece.id, True, model))
         score = await run_in_threadpool(store.score, piece.id)
         return {"piece": piece.to_dict(), "overview": overview(score), "created": created, "sections": len(guide.sections),
-                "generation": teacher.generation_status(piece.id)}
+                "claude": claude, "generation": teacher.generation_status(piece.id)}
+
+    @app.get("/api/claude")
+    async def claude_info():
+        enabled, model = await run_in_threadpool(teacher._role, "generator")
+        return {"available": teacher.claude_available(), "role_enabled": enabled, "model": model}
 
     @app.get("/api/pieces")
     async def list_pieces():
@@ -135,9 +160,13 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         return {"guide": guide.model_dump(mode="json"), "generation": teacher.generation_status(piece_id)}
 
     @app.post("/api/pieces/{piece_id}/guide/regenerate")
-    async def regenerate_guide(piece_id: str):
+    async def regenerate_guide(piece_id: str, body: dict | None = Body(None)):
+        """No body: only if the generator role is on. ``{"force": true, "model"?: str}``: the person asked for a
+        Claude-written course for this piece, so it runs whenever Claude Code is available."""
         _piece_or_404(piece_id)
-        return {"model": await run_in_threadpool(teacher.queue_model_guide, piece_id)}
+        body = body or {}
+        model = _model_name(body.get("model"))
+        return {"model": await run_in_threadpool(teacher.queue_model_guide, piece_id, bool(body.get("force")), model)}
 
     @app.get("/api/pieces/{piece_id}/progress")
     async def get_progress(piece_id: str):
