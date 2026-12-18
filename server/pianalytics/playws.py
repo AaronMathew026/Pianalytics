@@ -31,14 +31,15 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
 from .inputs import MidiInputSource, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs
-from .library import Library
+from .score import Score
 from .live import LiveSession
 from .simulate import PerformerProfile, simulate_performance
 from .takes import Passage
 
 TICK_S = 0.005
-# Called after each finished take, in a worker thread: (piece_id, passage, take, meta) -> extra result fields
-AfterTake = Callable[[str, Passage, dict, dict], dict]
+# Called once per finished take, in a worker thread: (piece_id, passage, take, meta) -> result fields.
+# It stores the take and must return its id as "take_id" (the teacher's after_take does both).
+FinishTake = Callable[[str, Passage, dict, dict], dict]
 
 
 def _latency_stats(values: list[float]) -> dict:
@@ -49,7 +50,7 @@ def _latency_stats(values: list[float]) -> dict:
             "max": round(v[-1], 3)}
 
 
-def register_play_socket(app: FastAPI, library: Library, after_take: list[AfterTake]) -> None:
+def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_take: FinishTake) -> None:
     @app.get("/api/midi/ports")
     async def midi_ports():
         return await run_in_threadpool(list_midi_inputs)
@@ -99,16 +100,8 @@ def register_play_socket(app: FastAPI, library: Library, after_take: list[AfterT
             latency = _latency_stats(s.latencies_ms)
             take["latency_ms"] = latency
             take["source"] = meta["source"]
-            extra: dict = {}
-
-            def persist():
-                tid = library.save_take(meta["piece_id"], take)
-                for hook in after_take:
-                    extra.update(hook(meta["piece_id"], s.passage, take, meta) or {})
-                return tid
-
-            take_id = await run_in_threadpool(persist)
-            out.put_nowait({"type": "result", "take_id": take_id, "summary": take["summary"], "latency_ms": latency, **extra})
+            extra = await run_in_threadpool(finish_take, meta["piece_id"], s.passage, take, meta)
+            out.put_nowait({"type": "result", "summary": take["summary"], "latency_ms": latency, **extra})
 
         async def ticker_loop():
             try:
@@ -131,7 +124,7 @@ def register_play_socket(app: FastAPI, library: Library, after_take: list[AfterT
                 await end_take()
             piece_id = str(req.get("piece_id", ""))
             try:
-                score = await run_in_threadpool(library.score, piece_id)
+                score = await run_in_threadpool(scores, piece_id)
             except KeyError:
                 out.put_nowait({"type": "error", "message": "no such piece"})
                 return

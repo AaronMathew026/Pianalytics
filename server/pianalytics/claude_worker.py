@@ -11,8 +11,9 @@ The invocation, run from a temporary directory with no tools and no saved sessio
 
 ``--json-schema`` makes Claude return the object in ``structured_output``. Only that field, the model name,
 the cost and the duration are read from the reply; the raw reply (which carries session metadata) is never
-logged or stored. Set PIANALYTICS_CLAUDE=0 to switch the integration off, PIANALYTICS_CLAUDE_BIN to point at
-a specific binary and PIANALYTICS_CLAUDE_MODEL to pick a model (passed as --model; the CLI default otherwise).
+logged or stored. Which roles run, and with which model (passed as --model), is set per role in Settings; all start off.
+PIANALYTICS_CLAUDE=0 switches the integration off whatever the settings say, and PIANALYTICS_CLAUDE_BIN points
+at a specific binary.
 Cost: each run is billed to the logged-in Claude account; observed $0.09-$1.30 per guide for tiny test pieces
 on the default model, more for long pieces.
 """
@@ -54,14 +55,16 @@ def claude_binary() -> str | None:
     return os.environ.get("PIANALYTICS_CLAUDE_BIN") or shutil.which("claude")
 
 
-def run_claude(prompt: str, schema: dict | None, timeout: float, binary: str | None = None, runner=subprocess.run) -> ClaudeReply:
-    """Blocking: call from a worker thread. ``runner`` is injectable for tests."""
+def run_claude(prompt: str, schema: dict | None, timeout: float, model: str | None = None, binary: str | None = None,
+               runner=subprocess.run) -> ClaudeReply:
+    """Blocking: call from a worker thread. ``model`` is the one routed to the role in Settings (None: the CLI's
+    default). ``runner`` is injectable for tests."""
     binary = binary or claude_binary()
     if not binary:
         raise ClaudeError("Claude Code is not available (claude not on PATH, or PIANALYTICS_CLAUDE=0)")
     args = [binary, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]
-    if os.environ.get("PIANALYTICS_CLAUDE_MODEL"):
-        args += ["--model", os.environ["PIANALYTICS_CLAUDE_MODEL"]]
+    if model:
+        args += ["--model", model]
     if schema is not None:
         args += ["--json-schema", json.dumps(schema, separators=(",", ":"))]
     with tempfile.TemporaryDirectory(prefix="pianalytics-claude-") as cwd:

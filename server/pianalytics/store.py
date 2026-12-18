@@ -29,6 +29,7 @@ from .settings import SECTIONS, Settings
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
+DB_NAME = "pianalytics.sqlite"  # inside the data folder
 MAX_MIDI_BYTES = 8 * 1024 * 1024
 GEN_STATUS = ("pending", "running", "done", "failed")
 
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS takes (
     section_id TEXT,
     session_step TEXT,
     source TEXT,
+    label TEXT,
     first_bar INTEGER NOT NULL,
     last_bar INTEGER NOT NULL,
     tempo_percent REAL NOT NULL,
@@ -145,12 +147,21 @@ CREATE TABLE IF NOT EXISTS profile (
     streak_last_day TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS recaps (
+    scope TEXT NOT NULL,
+    week_end TEXT NOT NULL,
+    takes INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    model TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (scope, week_end)
+);
 CREATE TABLE IF NOT EXISTS settings (
     section TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
 """
-TABLES = ("pieces", "plans", "guides", "sections", "mastery", "reviews", "takes", "coach_streaks", "profile", "settings")
+TABLES = ("pieces", "plans", "guides", "sections", "mastery", "reviews", "takes", "coach_streaks", "profile", "recaps", "settings")
 
 
 class PieceError(ValueError):
@@ -404,18 +415,18 @@ class Store:
         s, p = take["summary"], take["passage"]
         with closing(self._connect()) as db, db:
             db.execute(
-                "INSERT INTO takes (id, piece_id, created_at, day, section_id, session_step, source, first_bar, last_bar,"
+                "INSERT INTO takes (id, piece_id, created_at, day, section_id, session_step, source, label, first_bar, last_bar,"
                 " tempo_percent, hands, whole_section, clean, note_accuracy, timing_error_beats, played_bpm, target_bpm, score,"
-                " xp, bars_json, feedback_json, record_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " xp, bars_json, feedback_json, record_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (tid, piece_id, take.get("created_at") or now_iso(), take["day"], take.get("section_id"), take.get("session_step"),
-                 take.get("source"), p["first_bar"], p["last_bar"], p["tempo_percent"], p["hands"], int(take.get("whole_section", False)),
+                 take.get("source"), take.get("label"), p["first_bar"], p["last_bar"], p["tempo_percent"], p["hands"], int(take.get("whole_section", False)),
                  int(take.get("clean", False)), s["note_accuracy"], s["timing_error_beats"], s["played_bpm"],
                  take.get("target_bpm", p.get("bpm", 0.0)), int(take.get("score", 0)), int(take.get("xp", 0)),
                  json.dumps(s.get("bars", [])), json.dumps(take.get("feedback")) if take.get("feedback") is not None else None,
                  json.dumps({k: take[k] for k in ("passage", "played", "judgements", "summary") if k in take}, separators=(",", ":"))))
         return tid
 
-    _TAKE_COLS = ("id, piece_id, created_at, day, section_id, session_step, source, first_bar, last_bar, tempo_percent, hands,"
+    _TAKE_COLS = ("id, piece_id, created_at, day, section_id, session_step, source, label, first_bar, last_bar, tempo_percent, hands,"
                   " whole_section, clean, note_accuracy, timing_error_beats, played_bpm, target_bpm, score, xp, bars_json, feedback_json")
 
     @staticmethod
@@ -459,6 +470,18 @@ class Store:
             db.execute("DELETE FROM coach_streaks WHERE piece_id = ?", (piece_id,))
             db.executemany("INSERT INTO coach_streaks (piece_id, bar, streak) VALUES (?,?,?)",
                            [(piece_id, b, s) for b, s in streaks.items() if s > 0])
+
+    # recap wording (model-written, cached per scope and week) -------------------------------------------------
+    def recap_text(self, scope: str, week_end: str) -> dict | None:
+        """``scope`` is a piece id, or ``"all"`` for the recap across every piece."""
+        with closing(self._connect()) as db:
+            r = db.execute("SELECT * FROM recaps WHERE scope = ? AND week_end = ?", (scope, week_end)).fetchone()
+        return dict(r) if r else None
+
+    def save_recap_text(self, scope: str, week_end: str, takes: int, text: str, model: str | None) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO recaps (scope, week_end, takes, text, model, created_at) VALUES (?,?,?,?,?,?)",
+                       (scope, week_end, int(takes), text, model, now_iso()))
 
     # profile ----------------------------------------------------------------------------------------------
     def profile(self, today: date) -> dict:

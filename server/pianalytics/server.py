@@ -1,21 +1,21 @@
-"""FastAPI app: piece intake and data over HTTP, live play over WebSocket, and the web UI as static files."""
+"""FastAPI app: pieces, courses, progress, profile and settings over HTTP; live play over WebSocket; the web UI."""
 from __future__ import annotations
 
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import Body, FastAPI, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
-from .library import MAX_MIDI_BYTES, Library
 from .playws import register_play_socket
-from .progress import ProgressStore
-from .score import MidiParseError
+from .settings import ROLE_PURPOSE, ROLES, STRICTNESS
+from .store import DB_NAME, MAX_MIDI_BYTES, PieceError, Store
 from .teaching import Teacher
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,69 +42,107 @@ def _today_from_env() -> Callable[[], date]:
     return (lambda: date.fromisoformat(fixed)) if fixed else date.today
 
 
+def week_summary(takes: list[dict], today: date) -> dict:
+    """Totals for the 7 days ending today (Home's weekly summary)."""
+    start = (today - timedelta(days=6)).isoformat()
+    week = [t for t in takes if t["day"] >= start]
+    days = sorted({t["day"] for t in week})
+    return {"from": start, "to": today.isoformat(), "takes": len(week), "days_practised": len(days),
+            "xp": sum(t["xp"] for t in week), "score": sum(t["score"] for t in week),
+            "clean_runs": sum(1 for t in week if t["clean"]),
+            "mean_accuracy": round(sum(t["note_accuracy"] for t in week) / len(week), 4) if week else None,
+            "per_day": [{"day": (today - timedelta(days=6 - i)).isoformat(),
+                         "takes": sum(1 for t in week if t["day"] == (today - timedelta(days=6 - i)).isoformat())} for i in range(7)]}
+
+
 def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = None, claude_runner=None) -> FastAPI:
     root = Path(data_dir) if data_dir else DEFAULT_DATA
-    library = Library(root)
+    store = Store(root / DB_NAME)
     kwargs = {"claude_runner": claude_runner} if claude_runner else {}
-    teacher = Teacher(library, ProgressStore(root / "progress.sqlite"), today or _today_from_env(), **kwargs)
+    clock = today or _today_from_env()
+    teacher = Teacher(store, clock, **kwargs)
 
     @asynccontextmanager
     async def lifespan(_app):
         yield
         teacher.shutdown()
 
-    app = FastAPI(title="Pianalytics", version="2.0.0.dev0", lifespan=lifespan)
-    app.state.library = library
+    app = FastAPI(title="Pianalytics", version="2.1.0.dev0", lifespan=lifespan)
+    app.state.store = store
     app.state.teacher = teacher
-    app.state.after_take = [teacher.after_take]  # hooks run after each live take, in a worker thread
 
     def _piece_or_404(piece_id: str):
-        try:
-            return library.get(piece_id)
-        except KeyError:
-            raise HTTPException(404, "no such piece") from None
+        piece = store.piece(piece_id)
+        if piece is None:
+            raise HTTPException(404, "no such piece")
+        return piece
 
+    def _piece_progress(piece_id: str) -> dict:
+        """Section map with mastery and the course's generation status (Library cards)."""
+        guide = teacher.guide(piece_id, queue_model=False)
+        states = {s.section_id: s for s in teacher.states(piece_id, guide)}
+        sections = [{"id": s.id, "first_bar": s.first_bar, "last_bar": s.last_bar, "title": s.summary,
+                     "difficulty": s.difficulty} | states[s.id].to_dict() for s in guide.sections]
+        counts = {k: sum(1 for s in sections if s["status"] == k) for k in ("locked", "learning", "mastered", "retained")}
+        return {"sections": sections, "counts": counts, "generation": teacher.generation_status(piece_id)}
+
+    # -- pieces ---------------------------------------------------------------------------------------------
     @app.post("/api/pieces", status_code=201)
     async def upload_piece(file: UploadFile):
         data = await file.read(MAX_MIDI_BYTES + 1)
         try:
-            record, score, created = await run_in_threadpool(library.import_midi, data, file.filename or "piece.mid")
-        except MidiParseError as exc:
-            raise HTTPException(422, str(exc)) from None
-        except ValueError as exc:
-            raise HTTPException(413, str(exc)) from None
-        guide = await run_in_threadpool(teacher.ensure_guide, record.id)  # rule-based now, Claude queued in the background
-        return {"piece": record.to_dict(), "overview": overview(score), "created": created,
-                "sections": len(guide.sections), "guide_status": teacher.guide_status(record.id)}
+            piece, created = await run_in_threadpool(store.import_piece, data, file.filename or "piece.mid")
+        except PieceError as exc:
+            raise HTTPException(413 if "larger than" in str(exc) else 422, str(exc)) from None
+        guide = await run_in_threadpool(teacher.guide, piece.id)  # rule-based now; a model run queued if switched on
+        score = await run_in_threadpool(store.score, piece.id)
+        return {"piece": piece.to_dict(), "overview": overview(score), "created": created, "sections": len(guide.sections),
+                "generation": teacher.generation_status(piece.id)}
 
     @app.get("/api/pieces")
     async def list_pieces():
-        records = await run_in_threadpool(library.list)
-        return {"pieces": [r.to_dict() for r in records]}
+        return {"pieces": [p.to_dict() for p in await run_in_threadpool(store.pieces)]}
+
+    @app.get("/api/library")
+    async def library():
+        def build():
+            return [{"piece": p.to_dict()} | _piece_progress(p.id) for p in store.pieces()]
+        return {"pieces": await run_in_threadpool(build)}
 
     @app.get("/api/pieces/{piece_id}")
     async def get_piece(piece_id: str):
-        record = _piece_or_404(piece_id)
-        score = await run_in_threadpool(library.score, piece_id)
+        piece = _piece_or_404(piece_id)
+        score = await run_in_threadpool(store.score, piece_id)
         extras = await run_in_threadpool(teacher.overview_extras, piece_id)
-        return {"piece": record.to_dict(), "overview": overview(score) | extras}
+        return {"piece": piece.to_dict(), "overview": overview(score) | extras}
 
+    @app.delete("/api/pieces/{piece_id}")
+    async def delete_piece(piece_id: str):
+        _piece_or_404(piece_id)
+        await run_in_threadpool(store.delete_piece, piece_id)
+        return {"deleted": piece_id}
+
+    @app.get("/api/pieces/{piece_id}/score")
+    async def get_score(piece_id: str):
+        _piece_or_404(piece_id)
+        return (await run_in_threadpool(store.score, piece_id)).to_dict()
+
+    # -- course: guide, progress, plan, recap ---------------------------------------------------------------
     @app.get("/api/pieces/{piece_id}/guide")
     async def get_guide(piece_id: str):
         _piece_or_404(piece_id)
-        guide = await run_in_threadpool(teacher.ensure_guide, piece_id)
-        return {"guide": guide.model_dump(), "status": teacher.guide_status(piece_id)}
+        guide = await run_in_threadpool(teacher.guide, piece_id)
+        return {"guide": guide.model_dump(mode="json"), "generation": teacher.generation_status(piece_id)}
 
     @app.post("/api/pieces/{piece_id}/guide/regenerate")
     async def regenerate_guide(piece_id: str):
         _piece_or_404(piece_id)
-        return {"claude": await run_in_threadpool(teacher.queue_claude_guide, piece_id)}
+        return {"model": await run_in_threadpool(teacher.queue_model_guide, piece_id)}
 
     @app.get("/api/pieces/{piece_id}/progress")
     async def get_progress(piece_id: str):
         _piece_or_404(piece_id)
-        states = await run_in_threadpool(teacher.states, piece_id)
-        return {"sections": [s.to_dict() for s in states]}
+        return await run_in_threadpool(_piece_progress, piece_id)
 
     @app.get("/api/pieces/{piece_id}/plan")
     async def get_plan(piece_id: str):
@@ -116,26 +154,51 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         _piece_or_404(piece_id)
         return await run_in_threadpool(teacher.recap, piece_id, voice)
 
-    @app.get("/api/pieces/{piece_id}/score")
-    async def get_score(piece_id: str):
-        _piece_or_404(piece_id)
-        score = await run_in_threadpool(library.score, piece_id)
-        return score.to_dict()
-
+    # -- takes ----------------------------------------------------------------------------------------------
     @app.get("/api/pieces/{piece_id}/takes")
     async def list_takes(piece_id: str):
         _piece_or_404(piece_id)
-        return {"takes": await run_in_threadpool(library.list_takes, piece_id)}
+        return {"takes": await run_in_threadpool(store.takes, piece_id)}
 
     @app.get("/api/pieces/{piece_id}/takes/{take_id}")
     async def get_take(piece_id: str, take_id: str):
         _piece_or_404(piece_id)
         try:
-            return await run_in_threadpool(library.get_take, piece_id, take_id)
+            return await run_in_threadpool(store.take, piece_id, take_id)
         except KeyError:
             raise HTTPException(404, "no such take") from None
 
-    register_play_socket(app, library, app.state.after_take)
+    # -- home: profile, recently played, the week -----------------------------------------------------------
+    @app.get("/api/home")
+    async def home():
+        def build():
+            d = clock()
+            recent = [p for p in store.pieces() if p.last_played_at][:5]
+            return {"profile": store.profile(d), "week": week_summary(store.takes(since_day=(d - timedelta(days=6)).isoformat()), d),
+                    "recent": [{"piece": p.to_dict()} | _piece_progress(p.id) for p in recent],
+                    "pieces": len(store.pieces()), "reviews_due": len(store.review_queue(d))}
+        return await run_in_threadpool(build)
+
+    # -- settings -------------------------------------------------------------------------------------------
+    def _settings_payload(s) -> dict:
+        return {"settings": s.model_dump(), "thresholds": s.thresholds(),
+                "meta": {"roles": [{"id": r, "purpose": ROLE_PURPOSE[r]} for r in ROLES], "strictness": STRICTNESS}}
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return _settings_payload(await run_in_threadpool(store.settings))
+
+    @app.patch("/api/settings")
+    async def patch_settings(patch: dict = Body(...)):
+        try:
+            s = await run_in_threadpool(store.update_settings, patch)
+        except ValidationError as exc:
+            raise HTTPException(422, [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]) from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return _settings_payload(s)
+
+    register_play_socket(app, store.score, teacher.after_take)
 
     if (WEB_DIR / "index.html").exists():
         if (WEB_DIR / "assets").is_dir():  # the Vite build: hashed bundles under /assets, hash routing in the page

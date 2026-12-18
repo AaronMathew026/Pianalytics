@@ -1,20 +1,19 @@
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from pianalytics.analysis import build_fallback_guide
+from pianalytics.analysis import bar_features, build_fallback_guide
 from pianalytics.claude_worker import ClaudeError, ClaudeReply, guide_output_schema, guide_prompt, run_claude
-from pianalytics.analysis import bar_features
-from pianalytics.library import Library
 from pianalytics.midigen import generate_test_piece
-from pianalytics.progress import ProgressStore
 from pianalytics.score import parse_midi
 from pianalytics.server import create_app
 from pianalytics.simulate import PerformerProfile, simulate_performance
+from pianalytics.store import DB_NAME, Store
 from pianalytics.takes import Passage, align_performance
 from pianalytics.teaching import Teacher
 
@@ -37,8 +36,10 @@ def test_run_claude_reads_only_what_it_needs():
     reply = run_claude("prompt", {"type": "object"}, 30, binary="claude", runner=runner)
     assert reply == ClaudeReply({"n": 7}, "{}", "claude-x", 0.1, 900)
     assert seen["args"][:7] == ["claude", "-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]
-    assert "--json-schema" in seen["args"] and seen["kw"]["input"] == "prompt"
+    assert "--json-schema" in seen["args"] and "--model" not in seen["args"] and seen["kw"]["input"] == "prompt"
     assert SECRETISH not in repr(reply)
+    run_claude("p", None, 30, model="claude-sonnet-5-5", binary="claude", runner=runner)
+    assert seen["args"][-2:] == ["--model", "claude-sonnet-5-5"]
 
 
 @pytest.mark.parametrize("proc, message", [
@@ -52,7 +53,7 @@ def test_run_claude_errors_do_not_leak_output(proc, message):
     assert SECRETISH not in str(exc.value)
 
 
-def test_run_claude_timeout_and_missing_binary(monkeypatch):
+def test_run_claude_timeout_and_missing_binary():
     def slow(*a, **k):
         raise subprocess.TimeoutExpired("claude", 1)
     with pytest.raises(ClaudeError, match="timed out"):
@@ -72,70 +73,90 @@ def test_prompt_and_schema():
 
 # -- teacher: guides in the background ------------------------------------------------------------------
 @pytest.fixture
-def lib_and_piece(tmp_path):
-    lib = Library(tmp_path)
-    rec, score, _ = lib.import_midi(generate_test_piece(minutes=1)[0], "study.mid")
-    return lib, rec, score
+def setup(tmp_path):
+    store = Store(tmp_path / DB_NAME)
+    piece, _ = store.import_piece(generate_test_piece(minutes=1)[0], "study.mid")
+    return store, piece, store.score(piece.id)
 
 
-def claude_on(monkeypatch):
+def models_on(monkeypatch, store, **roles):
+    """Pretend a claude binary exists and switch the given roles on (role=model name, '' for the default)."""
     monkeypatch.setenv("PIANALYTICS_CLAUDE", "1")
     monkeypatch.setenv("PIANALYTICS_CLAUDE_BIN", "fake-claude")
+    store.update_settings({"routing": {r: {"enabled": True, "model": m} for r, m in roles.items()}})
 
 
-def test_fallback_guide_when_claude_unavailable(lib_and_piece, tmp_path):
-    lib, rec, _ = lib_and_piece
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"))
-    g = t.ensure_guide(rec.id)
-    assert g.generator.kind == "fallback"
-    assert t.guide_status(rec.id)["claude"].startswith("unavailable")
+class Recorder:
+    """A fake model runner: returns (or raises) the queued replies and records each call."""
+    def __init__(self, *replies):
+        self.replies, self.calls = list(replies), []
+
+    def __call__(self, prompt, schema, timeout, model=None):
+        self.calls.append({"prompt": prompt, "model": model})
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
 
 
-def test_claude_guide_replaces_fallback(lib_and_piece, tmp_path, monkeypatch):
-    claude_on(monkeypatch)
-    lib, rec, score = lib_and_piece
-    better = build_fallback_guide(score, rec.sha256, rec.source_file)
+def test_no_model_runs_while_roles_are_off(setup, monkeypatch):
+    store, piece, _ = setup
+    monkeypatch.setenv("PIANALYTICS_CLAUDE", "1")
+    monkeypatch.setenv("PIANALYTICS_CLAUDE_BIN", "fake-claude")  # a CLI is "available", but Settings say off
+    runner = Recorder()
+    t = Teacher(store, claude_runner=runner)
+    assert t.guide(piece.id).generator.kind == "fallback"
+    t.wait_idle()
+    st = t.generation_status(piece.id)
+    assert runner.calls == [] and st["status"] == "done" and st["generator"] == "fallback" and not st["model_role_enabled"]
+    assert t.queue_model_guide(piece.id) == "off"
+
+
+def test_model_guide_replaces_fallback(setup, monkeypatch):
+    store, piece, score = setup
+    models_on(monkeypatch, store, generator="claude-opus-5-5")
+    better = build_fallback_guide(score, piece.sha256, piece.source_file)
     out = {"sections": [s.model_dump() for s in better.sections], "hardest_bars": [h.model_dump() for h in better.hardest_bars]}
-    out["sections"][0]["summary"] = "Claude's summary."
-    calls = []
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"),
-                claude_runner=lambda prompt, schema, timeout: calls.append(prompt) or ClaudeReply(out, None, "claude-test", 0.5, 10))
-    assert t.ensure_guide(rec.id).generator.kind == "fallback"  # returned at once
+    out["sections"][0]["summary"] = "The model's summary."
+    runner = Recorder(ClaudeReply(out, None, "claude-opus-5-5", 0.5, 10))
+    t = Teacher(store, claude_runner=runner)
+    assert t.guide(piece.id).generator.kind == "fallback"  # returned at once
     t.wait_idle()
-    g = t.ensure_guide(rec.id)
-    assert g.generator.kind == "claude" and g.generator.model == "claude-test" and g.sections[0].summary == "Claude's summary."
-    assert g.piece.sha256 == rec.sha256  # piece facts come from the app, not the model
-    assert t.guide_status(rec.id)["active"] == "claude" and len(calls) == 1
+    g = t.guide(piece.id)
+    assert g.generator.kind == "claude" and g.generator.model == "claude-opus-5-5" and g.sections[0].summary == "The model's summary."
+    assert g.piece.sha256 == piece.sha256  # piece facts come from the app, not the model
+    assert runner.calls[0]["model"] == "claude-opus-5-5"  # the routed model reaches the CLI
+    st = t.generation_status(piece.id)
+    assert (st["status"], st["generator"], st["model"], st["cost_usd"]) == ("done", "model", "claude-opus-5-5", 0.5)
+    assert store.sections(piece.id)[0]["title"] == "The model's summary."
 
 
-def test_invalid_claude_guide_is_retried_once_then_rejected(lib_and_piece, tmp_path, monkeypatch):
-    claude_on(monkeypatch)
-    lib, rec, _ = lib_and_piece
-    prompts = []
-    bad = {"sections": [], "hardest_bars": []}
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"),
-                claude_runner=lambda p, s, to: prompts.append(p) or ClaudeReply(bad, None, "m", None, None))
-    t.ensure_guide(rec.id)
+def test_invalid_model_guide_is_retried_once_then_rejected(setup, monkeypatch):
+    store, piece, _ = setup
+    models_on(monkeypatch, store, generator="")
+    bad = ClaudeReply({"sections": [], "hardest_bars": []}, None, "m", None, None)
+    runner = Recorder(bad, bad)
+    t = Teacher(store, claude_runner=runner)
+    t.guide(piece.id)
     t.wait_idle()
-    assert len(prompts) == 2 and "previous answer was rejected" in prompts[1]
-    assert t.ensure_guide(rec.id).generator.kind == "fallback"
-    assert t.guide_status(rec.id)["claude"].startswith("rejected")
+    assert len(runner.calls) == 2 and "previous answer was rejected" in runner.calls[1]["prompt"] and runner.calls[0]["model"] is None
+    assert t.guide(piece.id).generator.kind == "fallback"
+    st = t.generation_status(piece.id)
+    assert st["status"] == "failed" and "validation twice" in st["error"] and st["generator"] == "fallback"
 
 
-def test_claude_failure_keeps_fallback(lib_and_piece, tmp_path, monkeypatch):
-    claude_on(monkeypatch)
-    lib, rec, _ = lib_and_piece
-
-    def boom(*a):
-        raise ClaudeError("claude reported error_during_execution")
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"), claude_runner=boom)
-    t.ensure_guide(rec.id)
+def test_model_failure_keeps_fallback(setup, monkeypatch):
+    store, piece, _ = setup
+    models_on(monkeypatch, store, generator="")
+    t = Teacher(store, claude_runner=Recorder(ClaudeError("claude reported error_during_execution")))
+    t.guide(piece.id)
     t.wait_idle()
-    assert t.guide_status(rec.id)["claude"].startswith("failed: claude reported")
-    assert t.ensure_guide(rec.id).generator.kind == "fallback"
+    st = t.generation_status(piece.id)
+    assert st["status"] == "failed" and st["error"].startswith("claude reported")
+    assert t.guide(piece.id).generator.kind == "fallback"
 
 
-# -- the whole loop: takes -> coach -> ladder -> mastery -> unlock -> review -> plan -> recap ----------------
+# -- the whole loop: takes -> coach -> ladder -> mastery -> unlock -> review -> plan -> recap -> XP -----------
 class Today:
     def __init__(self, d):
         self.d = d
@@ -144,129 +165,167 @@ class Today:
         return self.d
 
 
-def play(t: Teacher, lib, rec, score, passage: Passage, profile: PerformerProfile):
+def play(t: Teacher, score, piece_id, passage: Passage, profile: PerformerProfile, step="run"):
     take = align_performance(score, passage, simulate_performance(passage.timed_notes(score), profile))
-    take["id"] = lib.save_take(rec.id, take)
-    return t.after_take(rec.id, passage, take, {"session_step": "run"})
+    return t.after_take(piece_id, passage, take, {"session_step": step, "source": "simulator"})
 
 
-def test_mastery_journey(lib_and_piece, tmp_path):
-    lib, rec, score = lib_and_piece
+def test_mastery_journey(setup):
+    store, piece, score = setup
     today = Today(date(2026, 12, 1))
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"), today=today)
-    guide = t.ensure_guide(rec.id)
-    s1 = guide.sections[0]
+    t = Teacher(store, today=today)
+    s1 = t.guide(piece.id).sections[0]
     perfect = PerformerProfile.perfect()
     run = lambda pct: Passage(s1.first_bar, s1.last_bar, pct)  # noqa: E731
 
-    # a sloppy run: feedback, no progress
-    r = play(t, lib, rec, score, run(50), PerformerProfile(timing_sd=0.0, miss_rate=0.3, seed=2))
+    # a sloppy run: feedback, no progress, still some XP for the notes it got
+    r = play(t, score, piece.id, run(50), PerformerProfile(timing_sd=0.0, miss_rate=0.3, seed=2))
     assert not r["progress"]["clean"] and r["feedback"]["focus_bar"] is not None
     assert r["feedback"]["diagnosis"].startswith(f"Bar {r['feedback']['focus_bar']}")
-    # clean runs climb the ladder
-    assert play(t, lib, rec, score, run(50), perfect)["progress"]["events"] == ["climbed to 70%"]
-    assert play(t, lib, rec, score, run(70), perfect)["progress"]["events"] == ["climbed to 100%"]
-    assert "one more clean run" in play(t, lib, rec, score, run(100), perfect)["progress"]["events"][0]
-    assert t.states(rec.id)[0].status == "learning"  # same day: not mastered
+    assert r["reward"]["score"] > 0 and "first take today" in [p["reason"] for p in r["reward"]["xp"]["parts"]]
+    # clean runs climb the ladder, with the bonuses
+    r = play(t, score, piece.id, run(50), perfect)
+    assert r["progress"]["events"] == ["climbed to 70%"]
+    assert {p["reason"] for p in r["reward"]["xp"]["parts"]} == {"notes played", "clean run", "tempo rung climbed"}
+    assert play(t, score, piece.id, run(70), perfect)["progress"]["events"] == ["climbed to 100%"]
+    assert "one more clean run" in play(t, score, piece.id, run(100), perfect)["progress"]["events"][0]
+    assert t.states(piece.id)[0].status == "learning"  # same day: not mastered
     today.d = date(2026, 12, 2)
-    events = play(t, lib, rec, score, run(100), perfect)["progress"]["events"]
-    assert events[0].startswith("mastered") and "s2 unlocked" in events
-    states = t.states(rec.id)
-    assert [s.status for s in states[:3]] == ["mastered", "learning", "locked"]
+    r = play(t, score, piece.id, run(100), perfect)
+    assert r["progress"]["events"][0].startswith("mastered") and "s2 unlocked" in r["progress"]["events"]
+    assert "section mastered" in [p["reason"] for p in r["reward"]["xp"]["parts"]]
+    assert [s.status for s in t.states(piece.id)[:3]] == ["mastered", "learning", "locked"]
 
     # next day: the review is due and comes first in the plan, before s2's drill and run
     today.d = date(2026, 12, 3)
-    plan = t.plan(rec.id)
+    plan = t.plan(piece.id)
     kinds = [s["kind"] for s in plan["steps"]]
     assert kinds[-2:] == ["drill", "run"] and "review" in kinds and plan["current_section"] == "s2"
     assert plan["steps"][-1]["tempo_percent"] == 50
+    assert [q["section_id"] for q in store.review_queue(today.d)] == ["s1"]
+    r = play(t, score, piece.id, run(100), perfect, step="review")
+    assert "review passed" in [p["reason"] for p in r["reward"]["xp"]["parts"]]
+    assert store.reviews(piece.id)[0] | {"id": 0} == {"id": 0, "piece_id": piece.id, "section_id": "s1", "due_on": "2026-12-03",
+                                                     "taken_on": "2026-12-03", "passed": True, "take_id": r["take_id"]}
+    assert store.review_queue(today.d) == []
 
     # a practice run of part of a section is coached but not gated
-    r = play(t, lib, rec, score, Passage(s1.first_bar, s1.first_bar + 1, 70, hands="R"), perfect)
+    r = play(t, score, piece.id, Passage(s1.first_bar, s1.first_bar + 1, 70, hands="R"), perfect)
     assert r["progress"]["gated_run"] is False
 
-    recap = t.recap(rec.id)
-    assert recap["attempts"] == 6 and recap["mastered"] == ["s1"] and "Next week" in recap["text"]
+    recap = t.recap(piece.id)
+    assert recap["attempts"] == 7 and recap["mastered"] == ["s1"] and "Next week" in recap["text"]
+    takes = store.takes(piece.id)
+    assert len(takes) == 7 and all(tk["xp"] > 0 for tk in takes) and takes[1]["clean"] and takes[1]["session_step"] == "run"
+    prof = store.profile(today.d)
+    assert prof["takes"] == 7 and prof["level"]["xp"] == sum(tk["xp"] for tk in takes)
+    assert prof["lifetime_score"] == sum(tk["score"] for tk in takes) and prof["streak"]["current"] == 3
+    assert prof["level"]["level"] >= 2
 
 
-def test_hint_ladder_through_the_engine(lib_and_piece, tmp_path):
-    lib, rec, score = lib_and_piece
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"), today=Today(date(2026, 12, 1)))
-    s1 = t.ensure_guide(rec.id).sections[0]
+def test_strictness_changes_the_gate(setup):
+    store, piece, score = setup
+    t = Teacher(store, today=Today(date(2026, 12, 1)))
+    s1 = t.guide(piece.id).sections[0]
+    p = Passage(s1.first_bar, s1.last_bar, 50)
+    take = align_performance(score, p, simulate_performance(p.timed_notes(score), PerformerProfile(timing_sd=0.0, miss_rate=0.07, seed=4)))
+    acc = take["summary"]["note_accuracy"]
+    assert 0.90 <= acc < 0.95, acc  # between the gentle and standard note thresholds
+    assert t.after_take(piece.id, p, take, {})["progress"]["clean"] is False
+    store.update_settings({"strictness": "gentle"})
+    assert t.after_take(piece.id, p, take, {})["progress"]["clean"] is True
+
+
+def test_hint_ladder_through_the_engine(setup):
+    store, piece, score = setup
+    t = Teacher(store, today=Today(date(2026, 12, 1)))
+    s1 = t.guide(piece.id).sections[0]
     p = Passage(s1.first_bar, s1.last_bar, 50)
     timed = p.timed_notes(score)
-    # always skip every note of the first bar: same bar fails every time
-    bar1 = {n.id for n in timed if n.bar == s1.first_bar}
+    bar1 = {n.id for n in timed if n.bar == s1.first_bar}  # always skip the first bar: it fails every time
 
     def take():
-        played = [x for x in simulate_performance(timed, PerformerProfile.perfect()) if True]
-        played = [x for x, n in zip(played, timed) if n.id not in bar1]
-        tk = align_performance(score, p, played)
-        return t.after_take(rec.id, p, tk, {})["feedback"]
-    levels = [take()["hint_level"] for _ in range(5)]
-    assert levels == [0, 0, 1, 2, 3]
+        played = [x for x, n in zip(simulate_performance(timed, PerformerProfile.perfect()), timed) if n.id not in bar1]
+        return t.after_take(piece.id, p, align_performance(score, p, played), {})["feedback"]
+    assert [take()["hint_level"] for _ in range(5)] == [0, 0, 1, 2, 3]
     assert take()["demo"]["tempo_percent"] == 50
 
 
 def test_server_endpoints_and_ws_feedback(tmp_path):
     client = TestClient(create_app(tmp_path, today=lambda: date(2026, 12, 1)))
+    home = client.get("/api/home").json()
+    assert home["pieces"] == 0 and home["recent"] == [] and home["profile"]["level"]["level"] == 1 and home["week"]["takes"] == 0
+    assert client.get("/api/library").json() == {"pieces": []}
     data, _ = generate_test_piece(minutes=0.5)
     up = client.post("/api/pieces", files={"file": ("study.mid", data)}).json()
     pid = up["piece"]["id"]
-    assert up["sections"] >= 1 and up["guide_status"]["claude"].startswith("unavailable")
+    assert up["sections"] >= 1 and up["generation"]["generator"] == "fallback"
     g = client.get(f"/api/pieces/{pid}/guide").json()
     assert g["guide"]["generator"]["kind"] == "fallback"
     assert len(client.get(f"/api/pieces/{pid}").json()["overview"]["heat"]) == g["guide"]["piece"]["bars"]
-    prog = client.get(f"/api/pieces/{pid}/progress").json()["sections"]
-    assert prog[0]["status"] == "learning"
-    plan = client.get(f"/api/pieces/{pid}/plan").json()
-    assert [s["kind"] for s in plan["steps"]] == ["drill", "run"]
+    prog = client.get(f"/api/pieces/{pid}/progress").json()
+    assert prog["sections"][0]["status"] == "learning" and prog["counts"]["learning"] == 1
+    lib = client.get("/api/library").json()["pieces"]
+    assert lib[0]["piece"]["id"] == pid and lib[0]["generation"]["status"] == "done"
+    assert [s["kind"] for s in client.get(f"/api/pieces/{pid}/plan").json()["steps"]] == ["drill", "run"]
     s1 = g["guide"]["sections"][0]
     with client.websocket_connect("/ws/play") as ws:
         ws.send_json({"type": "start", "piece_id": pid, "first_bar": s1["first_bar"], "last_bar": s1["first_bar"],
                       "tempo_percent": 100, "source": "virtual", "lead_in": 0.2})
         assert ws.receive_json()["type"] == "started"
         ws.send_json({"type": "stop"})
-        while True:
-            m = ws.receive_json()
-            if m["type"] == "result":
-                break
-    assert m["feedback"]["diagnosis"].startswith(f"Bar {s1['first_bar']}") and "progress" in m
+        while (m := ws.receive_json())["type"] != "result":
+            pass
+    assert m["feedback"]["diagnosis"].startswith(f"Bar {s1['first_bar']}") and "progress" in m and "reward" in m
+    assert client.get(f"/api/pieces/{pid}/takes").json()["takes"][0]["id"] == m["take_id"]
     recap = client.get(f"/api/pieces/{pid}/recap").json()
     assert recap["attempts"] == 1 and recap["voice"] == "rules"
-    assert client.post(f"/api/pieces/{pid}/guide/regenerate").json() == {"claude": "unavailable"}
+    assert client.post(f"/api/pieces/{pid}/guide/regenerate").json() == {"model": "off"}
+    home = client.get("/api/home").json()
+    assert home["recent"][0]["piece"]["id"] == pid and home["week"]["takes"] == 1 and home["profile"]["takes"] == 1
+    assert client.delete(f"/api/pieces/{pid}").json() == {"deleted": pid}
+    assert client.get(f"/api/pieces/{pid}").status_code == 404
 
 
-def test_recap_voice_with_fake_claude(lib_and_piece, tmp_path, monkeypatch):
-    claude_on(monkeypatch)
-    lib, rec, score = lib_and_piece
-    replies = iter([ClaudeError("skip the guide run"), ClaudeReply({"text": "Nice week. Bar 3 next."}, None, "m", None, None)])
+def test_settings_endpoints(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    s = client.get("/api/settings").json()
+    assert s["settings"]["routing"]["planner"] == {"enabled": False, "model": "", "fallback": True}
+    assert [r["id"] for r in s["meta"]["roles"]] == ["planner", "generator", "coach", "recap"]
+    assert s["thresholds"]["good_ms"] == 60
+    r = client.patch("/api/settings", json={"routing": {"coach": {"enabled": True, "model": "claude-haiku-5-5"}}, "strictness": "strict"})
+    assert r.status_code == 200 and r.json()["settings"]["routing"]["coach"]["model"] == "claude-haiku-5-5"
+    assert r.json()["thresholds"]["good_ms"] == 45
+    bad = client.patch("/api/settings", json={"audio": {"volume": 3}})
+    assert bad.status_code == 422 and bad.json()["detail"][0]["loc"] == ["audio", "volume"]
+    assert client.patch("/api/settings", json={"nope": 1}).status_code == 422
+    assert client.get("/api/settings").json()["settings"]["audio"]["volume"] == 0.8
 
-    def runner(*a):
-        r = next(replies)
-        if isinstance(r, Exception):
-            raise r
-        return r
+
+def test_recap_wording_with_fake_model(setup, monkeypatch):
+    store, piece, score = setup
+    models_on(monkeypatch, store, recap="claude-haiku-5-5")  # generator stays off: no guide run
+    runner = Recorder(ClaudeReply({"text": "Nice week. Bar 3 next."}, None, "claude-haiku-5-5", None, None))
     today = Today(date(2026, 12, 1))
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"), today=today, claude_runner=runner)
-    s1 = t.ensure_guide(rec.id).sections[0]
-    t.wait_idle()
-    play(t, lib, rec, score, Passage(s1.first_bar, s1.last_bar, 50), PerformerProfile.perfect())
-    first = t.recap(rec.id, voice=True)
+    t = Teacher(store, today=today, claude_runner=runner)
+    s1 = t.guide(piece.id).sections[0]
+    play(t, score, piece.id, Passage(s1.first_bar, s1.last_bar, 50), PerformerProfile.perfect())
+    first = t.recap(piece.id, voice=True)
     assert first["voice"] == "rules" and first["voice_status"] == "queued"
     t.wait_idle()
-    again = t.recap(rec.id, voice=True)
-    assert again["voice"] == "claude" and again["text"] == "Nice week. Bar 3 next."
+    again = t.recap(piece.id, voice=True)
+    assert again["voice"] == "model" and again["text"] == "Nice week. Bar 3 next."
+    assert [c["model"] for c in runner.calls] == ["claude-haiku-5-5"]
     today.d = today.d + timedelta(days=1)  # a different week end: back to the rule text until asked again
-    assert t.recap(rec.id)["voice"] == "rules"
+    assert t.recap(piece.id)["voice"] == "rules"
 
 
-def test_concurrent_first_requests_do_not_race(lib_and_piece, tmp_path):
-    """The UI asks for guide, progress and plan at once on a fresh piece (regression: Windows replace race)."""
-    from concurrent.futures import ThreadPoolExecutor
-    lib, rec, _ = lib_and_piece
-    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"))
-    calls = [lambda: t.ensure_guide(rec.id), lambda: t.states(rec.id), lambda: t.plan(rec.id), lambda: t.guide_status(rec.id)] * 6
+def test_concurrent_first_requests_do_not_race(setup):
+    """The UI asks for guide, progress and plan at once on a fresh piece."""
+    store, piece, _ = setup
+    t = Teacher(store)
+    calls = [lambda: t.guide(piece.id), lambda: t.states(piece.id), lambda: t.plan(piece.id),
+             lambda: t.generation_status(piece.id)] * 6
     with ThreadPoolExecutor(8) as pool:
         results = [f.result(timeout=30) for f in [pool.submit(c) for c in calls]]
-    assert len(results) == 24 and t.ensure_guide(rec.id).generator.kind == "fallback"
+    assert len(results) == 24 and t.guide(piece.id).generator.kind == "fallback"

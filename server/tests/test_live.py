@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pianalytics.inputs import MidiInputSource, NoteEvent, ReplaySource, VirtualSource, list_midi_inputs
-from pianalytics.library import Library
+from pianalytics.store import DB_NAME, Store
 from pianalytics.live import LiveSession
 from pianalytics.midigen import GenNote, build_midi
 from pianalytics.score import parse_midi
@@ -104,7 +104,7 @@ def test_midi_adapter_without_devices(monkeypatch):
 # -- end to end over the WebSocket ---------------------------------------------------------------------
 @pytest.fixture
 def client_and_piece(tmp_path):
-    rec, _, _ = Library(tmp_path).import_midi(build_midi(NOTES, bpm=240), "four.mid")
+    rec, _ = Store(tmp_path / DB_NAME).import_piece(build_midi(NOTES, bpm=240), "four.mid")
     return TestClient(create_app(tmp_path)), rec.id
 
 

@@ -24,7 +24,8 @@ def test_upload_parse_and_fetch(client, tmp_path):
     assert ov["bars"] == 4 and ov["key"] == "G major" and ov["tempo_bpm"] == 96
     assert ov["notes_per_hand"] == {"L": 8, "R": 16}
     pid = body["piece"]["id"]
-    assert (tmp_path / "pieces" / pid / "source.mid").exists()
+    assert (tmp_path / "pianalytics.sqlite").exists() and body["sections"] >= 1
+    assert body["generation"]["generator"] == "fallback" and body["generation"]["model_role_enabled"] is False
 
     assert client.get("/api/pieces").json()["pieces"][0]["id"] == pid
     assert client.get(f"/api/pieces/{pid}").json()["overview"]["note_count"] == 24

@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from pianalytics.library import Library
+from pianalytics.store import DB_NAME, Store
 from pianalytics.midigen import generate_test_piece
 from pianalytics.score import parse_midi
 from pianalytics.server import create_app
@@ -54,14 +54,15 @@ def test_one_hand_passage(score):
 
 def test_take_storage_and_endpoints(tmp_path):
     data, _ = generate_test_piece(minutes=0.5)
-    lib = Library(tmp_path)
-    rec, score, _ = lib.import_midi(data, "study.mid")
+    store = Store(tmp_path / DB_NAME)
+    rec, _ = store.import_piece(data, "study.mid")
+    score = store.score(rec.id)
     passage = Passage(1, 4)
     take = align_performance(score, passage, simulate_performance(passage.timed_notes(score), PerformerProfile.learner()))
-    tid = lib.save_take(rec.id, take | {"label": "demo"}, "demo")
+    tid = store.add_take(rec.id, take | {"id": "demo", "label": "demo", "day": "2026-12-01"})
     client = TestClient(create_app(tmp_path))
     listed = client.get(f"/api/pieces/{rec.id}/takes").json()["takes"]
     assert listed[0]["id"] == tid and listed[0]["label"] == "demo"
     got = client.get(f"/api/pieces/{rec.id}/takes/{tid}").json()
-    assert got["summary"] == take["summary"]
+    assert got["summary"] == take["summary"] and got["played"] == take["played"] and got["label"] == "demo"
     assert client.get(f"/api/pieces/{rec.id}/takes/nope").status_code == 404

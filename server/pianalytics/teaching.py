@@ -1,15 +1,15 @@
-"""The teaching engine: glues the guide, the progress store and the pure rules together.
+"""The teaching engine: glues the guide, the store and the pure rules together.
 
-* on import: write the rule-based guide at once, then queue one background Claude run for a better one;
-* after every live take: record the attempt, update the per-bar streaks, coach, and (for a whole-section,
-  both-hands run at a ladder tempo) apply the mastery gate and unlock the next section;
-* plan and recap on request; the recap's wording may be redone by one background Claude run per week.
+* on import: write the rule-based guide at once; if the generator role is switched on in Settings, queue
+  one background model run for a better one (the rule-based guide stays if it fails);
+* after every live take: coach, apply the mastery gate (for a whole-section, both-hands run at a ladder
+  tempo), score it, award XP, extend the streak, and store the take with all of that;
+* plan and recap on request; the recap's wording may be redone by one background model run per week.
 
-Background Claude work runs on a single worker thread, one job at a time, and never blocks a request.
+Background model work runs on a single worker thread, one job at a time, and never blocks a request.
 """
 from __future__ import annotations
 
-import json
 import logging
 import threading
 from collections.abc import Callable
@@ -20,132 +20,144 @@ from .analysis import bar_features, bar_heat, build_fallback_guide
 from .claude_worker import (GUIDE_TIMEOUT_S, RECAP_SCHEMA, RECAP_TIMEOUT_S, ClaudeError, claude_binary, guide_output_schema,
                             guide_prompt, recap_prompt, run_claude)
 from .coach import coach, update_streaks
+from .gamify import take_score, xp_for_take
 from .guide import Guide, GuideError, validate_guide
-from .library import Library, atomic_write_text
-from .mastery import LADDER, apply_run, check_run, initial_states, unlock_next
+from .mastery import LADDER, Thresholds, apply_run, check_run, initial_states, unlock_next
 from .planner import plan_session
-from .progress import ProgressStore
 from .recap import weekly_recap
+from .store import Store
 from .takes import Passage
 
 log = logging.getLogger("pianalytics.teaching")
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 class Teacher:
-    def __init__(self, library: Library, store: ProgressStore, today: Callable[[], date] = date.today,
-                 claude_runner: Callable = run_claude):
-        self.library = library
+    def __init__(self, store: Store, today: Callable[[], date] = date.today, claude_runner: Callable = run_claude):
         self.store = store
         self.today = today
         self._run_claude = claude_runner
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pianalytics-claude")
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pianalytics-model")
         self._lock = threading.Lock()  # guards the job queue
-        self._io = threading.RLock()  # guards guide/status files: concurrent requests and the background job
+        self._guide_lock = threading.RLock()  # first-guide creation: concurrent requests and the background job
+        self._take_lock = threading.Lock()  # mastery and streak updates are read-modify-write
         self._queued: set[str] = set()
 
+    # -- model routing -------------------------------------------------------------------------------------
+    def _role(self, role: str):
+        """(enabled, model) for a role: on only if switched on in Settings and a CLI is available."""
+        r = getattr(self.store.settings().routing, role)
+        return bool(r.enabled and claude_binary()), (r.model or None)
+
+    def _call_model(self, role: str, prompt: str, schema: dict | None, timeout: float):
+        _, model = self._role(role)
+        return self._run_claude(prompt, schema, timeout, model=model)
+
     # -- guides --------------------------------------------------------------------------------------------
-    def _status_path(self, piece_id: str):
-        return self.library.folder(piece_id) / "guide_status.json"
-
-    def guide_status(self, piece_id: str) -> dict:
-        with self._io:
-            try:
-                return json.loads(self._status_path(piece_id).read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                return {"claude": "not run"}
-
-    def _set_status(self, piece_id: str, **kw) -> None:
-        with self._io:
-            st = self.guide_status(piece_id) | kw | {"updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            atomic_write_text(self._status_path(piece_id), json.dumps(st, indent=2))
-
-    def ensure_guide(self, piece_id: str, queue_claude: bool = True) -> Guide:
-        """The cached guide, or a fresh rule-based one (written at once) plus a queued Claude run."""
-        rec = self.library.get(piece_id)
-        score = self.library.score(piece_id)
-        with self._io:
-            text = self.library.read_guide_text(piece_id)
-            if text is not None:
+    def guide(self, piece_id: str, queue_model: bool = True) -> Guide:
+        """The stored guide, or a fresh rule-based one (stored at once) plus a queued model run if switched on."""
+        piece = self.store.piece(piece_id)
+        if piece is None:
+            raise KeyError(piece_id)
+        with self._guide_lock:
+            row = self.store.guide(piece_id)
+            if row is not None and row["content"] is not None:
                 try:
-                    return validate_guide(text, sha256=rec.sha256, bars=len(score.bars))
+                    return validate_guide(row["content"], sha256=piece.sha256, bars=piece.bars)
                 except GuideError:
-                    log.warning("cached guide for %s is invalid; rebuilding", piece_id)
-            guide = build_fallback_guide(score, rec.sha256, rec.source_file)
-            self.library.write_guide_text(piece_id, guide.model_dump_json(indent=2))
-            self._set_status(piece_id, active="fallback")
-        if queue_claude:
-            self.queue_claude_guide(piece_id)
+                    log.warning("stored guide for %s is invalid; rebuilding", piece_id)
+            guide = build_fallback_guide(self.store.score(piece_id), piece.sha256, piece.source_file)
+            self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="fallback", model=None)
+            self._store_sections(piece_id, guide)
+        if queue_model:
+            self.queue_model_guide(piece_id)
         return guide
 
-    def queue_claude_guide(self, piece_id: str) -> str:
-        if not claude_binary():
-            self._set_status(piece_id, claude="unavailable: claude not found or PIANALYTICS_CLAUDE=0; using the rule-based guide")
-            return "unavailable"
+    def _store_sections(self, piece_id: str, guide: Guide) -> None:
+        self.store.set_sections(piece_id, [{"id": s.id, "first_bar": s.first_bar, "last_bar": s.last_bar,
+                                            "title": s.summary, "difficulty": s.difficulty} for s in guide.sections])
+
+    def generation_status(self, piece_id: str) -> dict:
+        row = self.store.guide(piece_id) or {}
+        enabled, model = self._role("generator")
+        return {"status": row.get("status", "pending"), "generator": row.get("generator"), "model": row.get("model"),
+                "error": row.get("error"), "cost_usd": row.get("cost_usd"), "updated_at": row.get("updated_at"),
+                "model_role_enabled": enabled, "routed_model": model, "queued": piece_id in self._queued}
+
+    def queue_model_guide(self, piece_id: str) -> str:
+        enabled, _ = self._role("generator")
+        if not enabled:
+            return "off"
         with self._lock:
             if piece_id in self._queued:
                 return "already queued"
             self._queued.add(piece_id)
-        self._set_status(piece_id, claude="queued")
-        self._pool.submit(self._claude_guide_job, piece_id)
+        self.store.set_guide(piece_id, "pending")
+        self._pool.submit(self._model_guide_job, piece_id)
         return "queued"
 
-    def _claude_guide_job(self, piece_id: str) -> None:
+    def _model_guide_job(self, piece_id: str) -> None:
         try:
-            self._set_status(piece_id, claude="running")
-            rec = self.library.get(piece_id)
-            score = self.library.score(piece_id)
-            draft = build_fallback_guide(score, rec.sha256, rec.source_file)
+            self.store.set_guide(piece_id, "running")
+            piece = self.store.piece(piece_id)
+            score = self.store.score(piece_id)
+            draft = build_fallback_guide(score, piece.sha256, piece.source_file)
             prompt = guide_prompt(score, bar_features(score), draft)
             error = None
-            for attempt in range(2):  # one retry, told what was wrong
-                reply = self._run_claude(prompt if error is None else prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
+            for _ in range(2):  # one retry, told what was wrong
+                reply = self._call_model("generator", prompt if error is None else
+                                         prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
                                          guide_output_schema(), GUIDE_TIMEOUT_S)
                 data = {"schema_version": "1.0", "piece": draft.piece.model_dump(),
-                        "generator": {"kind": "claude", "model": reply.model,
-                                      "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                      "notes": "headless claude -p, one run per import"},
+                        "generator": {"kind": "claude", "model": reply.model, "created_at": _now(),
+                                      "notes": "headless claude -p, generator role"},
                         **(reply.structured or {})}
                 try:
-                    guide = validate_guide(data, sha256=rec.sha256, bars=len(score.bars))
+                    guide = validate_guide(data, sha256=piece.sha256, bars=piece.bars)
                 except GuideError as exc:
                     error = str(exc)[:1500]
                     continue
-                with self._io:
-                    self.library.write_guide_text(piece_id, guide.model_dump_json(indent=2))
-                cost = f", ${reply.cost_usd:.2f}" if reply.cost_usd is not None else ""
-                self._set_status(piece_id, active="claude", claude=f"done ({reply.model or 'unknown model'}{cost})")
+                with self._guide_lock:
+                    self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="model",
+                                         model=reply.model, cost_usd=reply.cost_usd)
+                    self._store_sections(piece_id, guide)
                 return
-            self._set_status(piece_id, claude="rejected: Claude's guide failed validation twice; keeping the rule-based guide",
-                             last_error=error[:300] if error else None)
+            self.store.set_guide(piece_id, "failed", error="the model's guide failed validation twice; keeping the rule-based guide")
         except ClaudeError as exc:
-            self._set_status(piece_id, claude=f"failed: {exc}; keeping the rule-based guide")
+            self.store.set_guide(piece_id, "failed", error=f"{exc}; keeping the rule-based guide")
         except Exception as exc:  # never let a background job take the app down
-            log.exception("claude guide job failed")
-            self._set_status(piece_id, claude=f"failed: {type(exc).__name__}; keeping the rule-based guide")
+            log.exception("model guide job failed")
+            self.store.set_guide(piece_id, "failed", error=f"{type(exc).__name__}; keeping the rule-based guide")
         finally:
             with self._lock:
                 self._queued.discard(piece_id)
 
     # -- section states ------------------------------------------------------------------------------------
-    @staticmethod
-    def _layout(guide: Guide) -> list[tuple[str, int, int]]:
-        return [(s.id, s.first_bar, s.last_bar) for s in guide.sections]
-
     def states(self, piece_id: str, guide: Guide | None = None):
-        guide = guide or self.ensure_guide(piece_id)
-        layout = self._layout(guide)
-        states = self.store.section_states(piece_id, layout)
-        if states is None:  # first use, or the guide's sections changed (e.g. Claude's guide arrived)
+        guide = guide or self.guide(piece_id)
+        states = self.store.mastery(piece_id)
+        if [s.section_id for s in states] != [s.id for s in guide.sections]:  # first use, or a new section map
+            self._store_sections(piece_id, guide)
             states = initial_states([s.id for s in guide.sections])
-            self.store.save_section_states(piece_id, layout, states)
+            self.store.save_mastery(piece_id, states)
         return states
+
+    def _thresholds(self) -> Thresholds:
+        t = self.store.settings().thresholds()
+        return Thresholds(note_accuracy=t["note_accuracy"], tempo_tolerance=t["tempo_tolerance"],
+                          timing_tolerance=t["timing_tolerance"])
 
     # -- after a take ------------------------------------------------------------------------------------
     def after_take(self, piece_id: str, passage: Passage, take: dict, meta: dict) -> dict:
-        guide = self.ensure_guide(piece_id)
-        score = self.library.score(piece_id)
+        """Coach, gate, score and store one finished take. Returns the fields for the client's result message."""
+        guide = self.guide(piece_id)
+        score = self.store.score(piece_id)
         today = self.today()
         summary = take["summary"]
+        th = self._thresholds()
         try:
             section = guide.section_for_bar(passage.first_bar)
             if passage.last_bar > section.last_bar:
@@ -155,62 +167,72 @@ class Teacher:
         whole = (section is not None and passage.first_bar == section.first_bar and passage.last_bar == section.last_bar
                  and passage.hands == "both" and int(passage.tempo_percent) in LADDER)
         target_bpm = passage.take_bpm(score)
-        check = check_run(summary, target_bpm)
-        streaks = update_streaks(self.store.streaks(piece_id), summary, passage.beat_seconds(score))
-        self.store.save_streaks(piece_id, streaks)
-        feedback = coach(summary, section=section, streaks=streaks, beat_seconds=passage.beat_seconds(score),
-                         take_tempo_percent=passage.tempo_percent, clean_run=check.clean, clean_reasons=check.reasons)
-        events: list[str] = []
-        if whole:
-            states = self.states(piece_id, guide)
-            i = next(k for k, s in enumerate(states) if s.section_id == section.id)
-            outcome = apply_run(states[i], int(passage.tempo_percent), check, today)
-            states[i] = outcome.state
-            events += outcome.events
-            before = [s.status for s in states]
-            states = unlock_next(states)
-            for s, b in zip(states, before):
-                if b == "locked" and s.status == "learning":
-                    events.append(f"{s.section_id} unlocked")
-            self.store.save_section_states(piece_id, self._layout(guide), states)
-        self.store.add_attempt(piece_id, {
-            "section_id": section.id if section else None, "day": today.isoformat(),
-            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "step": meta.get("session_step"),
-            "first_bar": passage.first_bar, "last_bar": passage.last_bar, "tempo_percent": passage.tempo_percent,
-            "hands": passage.hands, "whole_section": whole, "note_accuracy": summary["note_accuracy"],
-            "timing_error_beats": summary["timing_error_beats"], "played_bpm": summary["played_bpm"], "target_bpm": target_bpm,
-            "clean": check.clean, "take_id": take.get("id"), "bars": summary["bars"], "feedback": feedback.to_dict(),
-        })
-        return {"feedback": feedback.to_dict(), "progress": {"clean": check.clean, "gate": check.reasons, "events": events,
-                                                             "gated_run": whole, "section_id": section.id if section else None}}
+        check = check_run(summary, target_bpm, th)
+        with self._take_lock:
+            streaks = update_streaks(self.store.coach_streaks(piece_id), summary, passage.beat_seconds(score))
+            self.store.save_coach_streaks(piece_id, streaks)
+            feedback = coach(summary, section=section, streaks=streaks, beat_seconds=passage.beat_seconds(score),
+                             take_tempo_percent=passage.tempo_percent, clean_run=check.clean, clean_reasons=check.reasons)
+            events: list[str] = []
+            climbed = mastered = review_passed = False
+            review: tuple[str, str] | None = None  # (section, due date) when this run was a review
+            if whole:
+                states = self.states(piece_id, guide)
+                i = next(k for k, s in enumerate(states) if s.section_id == section.id)
+                before_state = states[i]
+                outcome = apply_run(before_state, int(passage.tempo_percent), check, today, th)
+                states[i] = outcome.state
+                events += outcome.events
+                climbed = outcome.state.rung > before_state.rung
+                mastered = before_state.status == "learning" and outcome.state.status == "mastered"
+                was_review = before_state.status == "mastered" and before_state.review_due(today)
+                if was_review:
+                    review_passed = check.clean
+                    review = (section.id, before_state.next_review)
+                before = [s.status for s in states]
+                states = unlock_next(states)
+                for s, b in zip(states, before):
+                    if b == "locked" and s.status == "learning":
+                        events.append(f"{s.section_id} unlocked")
+                self.store.save_mastery(piece_id, states)
+            points = take_score(summary, passage.tempo_percent)
+            award = xp_for_take(points, clean=check.clean and whole, climbed=climbed, mastered=mastered,
+                                review_passed=review_passed, first_take_today=self.store.is_first_take_today(today))
+            take_id = self.store.add_take(piece_id, take | {
+                "day": today.isoformat(), "section_id": section.id if section else None, "session_step": meta.get("session_step"),
+                "source": meta.get("source"), "whole_section": whole, "clean": check.clean, "target_bpm": target_bpm,
+                "score": points, "xp": award.total, "feedback": feedback.to_dict()})
+            if review is not None:
+                self.store.add_review(piece_id, review[0], review[1], today.isoformat(), check.clean, take_id)
+            profile = self.store.record_practice(today, points, award.total)
+            self.store.mark_played(piece_id)
+        return {"take_id": take_id, "feedback": feedback.to_dict(),
+                "progress": {"clean": check.clean, "gate": check.reasons, "events": events, "gated_run": whole,
+                             "section_id": section.id if section else None},
+                "reward": {"score": points, "xp": award.to_dict(), "level_before": profile["level_before"],
+                           "level_after": profile["level_after"], "streak": profile["streak"]}}
 
     # -- plan and recap ----------------------------------------------------------------------------------
     def plan(self, piece_id: str) -> dict:
-        guide = self.ensure_guide(piece_id)
-        return plan_session(guide, self.states(piece_id, guide), self.store.attempts(piece_id), self.today())
-
-    def _recap_path(self, piece_id: str, week_end: str):
-        return self.library.folder(piece_id) / "recaps" / f"{week_end}.json"
+        guide = self.guide(piece_id)
+        return plan_session(guide, self.states(piece_id, guide), self.store.takes(piece_id), self.today())
 
     def recap(self, piece_id: str, voice: bool = False) -> dict:
-        guide = self.ensure_guide(piece_id)
-        r = weekly_recap(guide, self.states(piece_id, guide), self.store.attempts(piece_id), self.today())
-        path = self._recap_path(piece_id, r["week_end"])
-        try:
-            cached = json.loads(path.read_text(encoding="utf-8"))
-            if cached.get("attempts") == r["attempts"] and cached.get("voice") == "claude":
-                r["text"], r["voice"] = cached["text"], "claude"
-                return r
-        except (FileNotFoundError, json.JSONDecodeError):
-            pass
+        guide = self.guide(piece_id)
+        r = weekly_recap(guide, self.states(piece_id, guide), self.store.takes(piece_id), self.today())
+        cached = self.store.recap_text(piece_id, r["week_end"])
+        if cached is not None and cached["takes"] == r["attempts"]:
+            r["text"], r["voice"] = cached["text"], "model"
+            return r
         r["voice_status"] = "off"
         if voice and r["attempts"]:
             r["voice_status"] = self._queue_recap_voice(piece_id, r)
         return r
 
     def _queue_recap_voice(self, piece_id: str, r: dict) -> str:
-        if not claude_binary():
-            return "unavailable"
+        enabled, _ = self._role("recap")
+        if not enabled:
+            return "off"
         key = f"recap:{piece_id}:{r['week_end']}:{r['attempts']}"
         with self._lock:
             if key in self._queued:
@@ -219,13 +241,12 @@ class Teacher:
 
         def job():
             try:
-                reply = self._run_claude(recap_prompt(r), RECAP_SCHEMA, RECAP_TIMEOUT_S)
+                reply = self._call_model("recap", recap_prompt(r), RECAP_SCHEMA, RECAP_TIMEOUT_S)
                 text = (reply.structured or {}).get("text") or reply.text
                 if text:
-                    atomic_write_text(self._recap_path(piece_id, r["week_end"]),
-                                      json.dumps({"attempts": r["attempts"], "voice": "claude", "text": text.strip()}))
+                    self.store.save_recap_text(piece_id, r["week_end"], r["attempts"], text.strip(), reply.model)
             except Exception as exc:  # the rule-based text stays
-                log.info("recap voice not available: %s", type(exc).__name__)
+                log.info("recap wording not available: %s", type(exc).__name__)
             finally:
                 with self._lock:
                     self._queued.discard(key)
@@ -233,7 +254,7 @@ class Teacher:
         return "queued"
 
     def overview_extras(self, piece_id: str) -> dict:
-        return {"heat": bar_heat(self.library.score(piece_id))}
+        return {"heat": bar_heat(self.store.score(piece_id))}
 
     def wait_idle(self, timeout: float = 10.0) -> None:
         """Tests: wait for queued background jobs."""
