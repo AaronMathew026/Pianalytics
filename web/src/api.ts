@@ -115,6 +115,66 @@ export interface UploadResult {
   generation: Generation;
 }
 
+// score, guide and takes (Learn)
+export interface ScoreJson {
+  title: string;
+  duration: number;
+  initial_bpm: number;
+  time_signature: string;
+  bars: { number: number; start: number; end: number; numerator: number; denominator: number; bpm: number }[];
+  notes: { id: number; pitch: number; start: number; end: number; velocity: number; hand: 'L' | 'R'; bar: number }[];
+}
+export interface GuideDrill {
+  id: string;
+  problem: number;
+  instruction: string;
+  first_bar: number;
+  last_bar: number;
+  hands: 'L' | 'R' | 'both';
+  tempo_percent: 50 | 70 | 100;
+}
+export interface GuideSection {
+  id: string;
+  first_bar: number;
+  last_bar: number;
+  summary: string;
+  difficulty: number;
+  problems: { type: string; first_bar: number; last_bar: number; hand: string; description: string }[];
+  tempo_ladder: { percent: 50 | 70 | 100; bpm: number }[];
+  drills: GuideDrill[];
+}
+export interface GuideJson {
+  piece: { title: string };
+  sections: GuideSection[];
+}
+export interface TakeSummaryRow {
+  id: string;
+  created_at: string;
+  day: string;
+  section_id: string | null;
+  label: string | null;
+  source: string;
+  first_bar: number;
+  last_bar: number;
+  tempo_percent: number;
+  hands: string;
+  whole_section: boolean;
+  clean: boolean;
+  note_accuracy: number;
+  timing_error_beats: number;
+  played_bpm: number;
+  target_bpm: number;
+  score: number;
+  xp: number;
+  feedback: { diagnosis: string; drill: string } | null;
+}
+export type JudgedVerdict = 'good' | 'early' | 'late' | 'wrong' | 'miss';
+export interface TakeRecord extends TakeSummaryRow {
+  passage: { first_bar: number; last_bar: number; tempo_percent: number; lead_in: number; hands: 'L' | 'R' | 'both'; start: number; end_time: number };
+  played: { pitch: number; on: number; off: number; velocity: number; verdict: JudgedVerdict; hand: 'L' | 'R' | null; expected_id: number | null }[];
+  judgements: { verdict: JudgedVerdict; pitch: number; time: number; expected_id: number | null; hand: 'L' | 'R' | null }[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -147,5 +207,9 @@ export const api = {
     return request<UploadResult>('/api/pieces', { method: 'POST', body: form });
   },
   deletePiece: (id: string) => request<{ deleted: string }>(`/api/pieces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  score: (id: string) => request<ScoreJson>(`/api/pieces/${encodeURIComponent(id)}/score`),
+  guide: (id: string) => request<{ guide: GuideJson; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/guide`),
+  takes: (id: string) => request<{ takes: TakeSummaryRow[] }>(`/api/pieces/${encodeURIComponent(id)}/takes`),
+  take: (id: string, takeId: string) => request<TakeRecord>(`/api/pieces/${encodeURIComponent(id)}/takes/${encodeURIComponent(takeId)}`),
   regenerate: (id: string) => request<{ model: string }>(`/api/pieces/${encodeURIComponent(id)}/guide/regenerate`, { method: 'POST' }),
 };

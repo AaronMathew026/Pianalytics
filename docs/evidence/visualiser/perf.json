@@ -1,0 +1,52 @@
+{
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "piece": {
+    "notes": 2549,
+    "bars": 152,
+    "duration_s": 304.0
+  },
+  "browser": "chromium 159.0.4402.55 (headless)",
+  "piano": {
+    "state": "ready",
+    "loaded": 120,
+    "total": 120
+  },
+  "watch_timing": {
+    "from_s": 60.0,
+    "seconds": 60.0,
+    "frames": 14407,
+    "mean_fps": 249.9,
+    "frame_interval_ms": {
+      "p50": 4,
+      "p95": 4,
+      "p99": 4
+    },
+    "frames_over_20ms": 0,
+    "frames_over_33ms": 0,
+    "draw_ms": {
+      "p50": 0.1,
+      "p95": 0.2,
+      "p99": 0.3,
+      "max_bin": 0.5
+    },
+    "audio": {
+      "stopped_at_s": 119.855,
+      "notes_due_before_stop": 498,
+      "notes_due_within_lookahead": 501,
+      "notes_started": 498,
+      "late_events": 0,
+      "no_sample": 0,
+      "voices_stolen": 0,
+      "peak_voices": 19
+    }
+  },
+  "replay_screenshot": {
+    "take": "20261218-231109-e4d030",
+    "time_s": 9.7,
+    "accuracy": 0.8333
+  },
+  "page_errors": []
+}

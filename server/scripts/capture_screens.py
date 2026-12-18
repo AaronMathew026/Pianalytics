@@ -29,7 +29,7 @@ from pianalytics.simulate import PerformerProfile, simulate_performance  # noqa:
 from pianalytics.store import DB_NAME, Store  # noqa: E402
 from pianalytics.takes import Passage, align_performance  # noqa: E402
 from pianalytics.teaching import Teacher  # noqa: E402
-from scripts.capture_visualiser import free_port, launch, wait_http  # noqa: E402
+from scripts.browser_util import free_port, launch, wait_http  # noqa: E402
 
 TODAY = date(2026, 12, 18)
 VIEW = {"width": 1440, "height": 1000}

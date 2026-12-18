@@ -203,6 +203,8 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
     if (WEB_DIR / "index.html").exists():
         if (WEB_DIR / "assets").is_dir():  # the Vite build: hashed bundles under /assets, hash routing in the page
             app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+            if (WEB_DIR / "piano").is_dir():  # the grand piano samples, copied from web/public by the build
+                app.mount("/piano", StaticFiles(directory=WEB_DIR / "piano"), name="piano")
         else:  # the legacy vanilla UI loads everything from /web
             app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
 
