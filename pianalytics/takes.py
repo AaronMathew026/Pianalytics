@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .aligner import Aligner, ExpectedNote, expected_from_notes, summarize
+from .aligner import Aligner, ExpectedNote, Verdict, expected_from_notes, summarize
 from .score import Score
 from .simulate import PlayedNote
 
@@ -69,17 +69,24 @@ def align_performance(score: Score, passage: Passage, played: list[PlayedNote]) 
     """Run a whole recorded performance through the aligner, in time order, as the live loop would."""
     expected = passage.expected(score)
     aligner = Aligner(expected)
-    for p in sorted(played, key=lambda p: p.on):
+    played = sorted(played, key=lambda p: p.on)
+    for p in played:
         aligner.note_on(p.pitch, p.on)
     aligner.finish()
     return take_record(score, passage, expected, aligner, played)
 
 
 def take_record(score: Score, passage: Passage, expected: list[ExpectedNote], aligner: Aligner, played: list[PlayedNote]) -> dict:
+    """``played`` must be in the order the note-ons were fed to the aligner: each note-on produced exactly
+    one non-miss judgement, in order, which is attached to the played note for the replay view."""
     summary = summarize(expected, aligner.judgements, take_bpm=passage.take_bpm(score), beat_seconds=passage.beat_seconds(score))
+    verdicts = [j for j in aligner.judgements if j.verdict is not Verdict.MISS]
+    if len(verdicts) != len(played):
+        raise ValueError("played notes and judgements are out of step")
     return {
         "passage": passage.to_dict(score),
-        "played": [p.to_dict() for p in played],
+        "played": [p.to_dict() | {"verdict": j.verdict.value, "hand": j.hand, "expected_id": j.expected_id, "bar": j.bar}
+                   for p, j in zip(played, verdicts)],
         "judgements": [j.to_dict() for j in aligner.judgements],
         "summary": summary.to_dict(),
     }

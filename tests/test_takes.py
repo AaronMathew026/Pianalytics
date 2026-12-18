@@ -32,6 +32,12 @@ def test_learner_performance_has_each_kind_of_mistake(score):
     assert s["wrong"] > 0 and s["miss"] > 0 and s["early"] > 0
     bar5 = next(b for b in s["bars"] if b["bar"] == 5)
     assert bar5["mean_offset"] < -0.06  # the rushed bar shows up as early
+    # every played note carries its own verdict for the replay view
+    counts = {}
+    for p in take["played"]:
+        counts[p["verdict"]] = counts.get(p["verdict"], 0) + 1
+    assert counts.get("wrong", 0) == s["wrong"] and counts.get("good", 0) == s["good"]
+    assert [p["on"] for p in take["played"]] == sorted(p["on"] for p in take["played"])
 
 
 def test_simulation_is_deterministic(score):
