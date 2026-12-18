@@ -59,3 +59,7 @@ input[type=number] { width: 4.2em; }
 #plan-steps li { margin-bottom: 6px; }
 .heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(14px, 1fr)); gap: 2px; margin-top: 8px; }
 .heat i { height: 14px; border-radius: 2px; background: #233; }
+.feedback .hint { margin: 8px 0 4px; }
+.feedback .events { color: var(--ok); margin: 6px 0 0; }
+pre.recap { white-space: pre-wrap; font: inherit; font-size: 0.88em; margin: 8px 0 0; }
+#plan-steps a { color: var(--text); }

@@ -13,7 +13,7 @@ const held = new Set();
 const latency = []; // ms from the note reaching the server to the start of the frame that draws it
 const keyLatency = []; // virtual keyboard only: ms from keydown to the frame that draws its verdict
 const keyDownAt = new Map(); // pitch -> performance.now() at keydown
-let clockOffset = null, bestRtt = Infinity; // server_ms - page_ms
+let clockOffset = null, bestRtt = Infinity, pingTimer = null; // offset = server_ms - page_ms
 window.__viz.liveLatency = latency;
 window.__viz.liveLatencyStats = () => ({ server_input_to_frame: stats(latency), key_to_frame: stats(keyLatency),
   clock_sync_rtt_ms: Number.isFinite(bestRtt) ? +bestRtt.toFixed(2) : null });
@@ -46,6 +46,7 @@ function onMessage(m) {
     }
     case 'started': {
       active = true;
+      clearInterval(pingTimer); pingTimer = setInterval(ping, 2000);
       paneA.resetStates();
       $('feedback').hidden = true; // the previous take's result
       // the take timeline: 0 when the take started on the server; the simulator starts a moment later
@@ -89,6 +90,7 @@ function stats(arr) {
 }
 
 function endUi(msg) {
+  clearInterval(pingTimer);
   active = false; clock.pause(); paneA.pressed.clear(); held.clear();
   $('live-start').disabled = false; $('live-stop').disabled = true;
   if (msg) setStatus(msg);
@@ -99,6 +101,7 @@ export async function startTake(extra = {}) {
   const p = passageFromControls();
   loadPassage(p);
   latency.length = 0; keyLatency.length = 0; keyDownAt.clear();
+  bestRtt = Infinity; clockOffset = null; // re-sync per take: the two clocks drift apart over a long session
   ping();
   app.liveSource = extra.source || $('source').value;
   synth.muted = $('mute').checked;

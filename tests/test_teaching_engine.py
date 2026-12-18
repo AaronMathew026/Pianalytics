@@ -259,3 +259,14 @@ def test_recap_voice_with_fake_claude(lib_and_piece, tmp_path, monkeypatch):
     assert again["voice"] == "claude" and again["text"] == "Nice week. Bar 3 next."
     today.d = today.d + timedelta(days=1)  # a different week end: back to the rule text until asked again
     assert t.recap(rec.id)["voice"] == "rules"
+
+
+def test_concurrent_first_requests_do_not_race(lib_and_piece, tmp_path):
+    """The UI asks for guide, progress and plan at once on a fresh piece (regression: Windows replace race)."""
+    from concurrent.futures import ThreadPoolExecutor
+    lib, rec, _ = lib_and_piece
+    t = Teacher(lib, ProgressStore(tmp_path / "p.sqlite"))
+    calls = [lambda: t.ensure_guide(rec.id), lambda: t.states(rec.id), lambda: t.plan(rec.id), lambda: t.guide_status(rec.id)] * 6
+    with ThreadPoolExecutor(8) as pool:
+        results = [f.result(timeout=30) for f in [pool.submit(c) for c in calls]]
+    assert len(results) == 24 and t.ensure_guide(rec.id).generator.kind == "fallback"

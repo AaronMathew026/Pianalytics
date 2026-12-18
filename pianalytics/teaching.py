@@ -39,7 +39,8 @@ class Teacher:
         self.today = today
         self._run_claude = claude_runner
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pianalytics-claude")
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards the job queue
+        self._io = threading.RLock()  # guards guide/status files: concurrent requests and the background job
         self._queued: set[str] = set()
 
     # -- guides --------------------------------------------------------------------------------------------
@@ -47,28 +48,31 @@ class Teacher:
         return self.library.folder(piece_id) / "guide_status.json"
 
     def guide_status(self, piece_id: str) -> dict:
-        try:
-            return json.loads(self._status_path(piece_id).read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {"claude": "not run"}
+        with self._io:
+            try:
+                return json.loads(self._status_path(piece_id).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return {"claude": "not run"}
 
     def _set_status(self, piece_id: str, **kw) -> None:
-        st = self.guide_status(piece_id) | kw | {"updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        atomic_write_text(self._status_path(piece_id), json.dumps(st, indent=2))
+        with self._io:
+            st = self.guide_status(piece_id) | kw | {"updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            atomic_write_text(self._status_path(piece_id), json.dumps(st, indent=2))
 
     def ensure_guide(self, piece_id: str, queue_claude: bool = True) -> Guide:
         """The cached guide, or a fresh rule-based one (written at once) plus a queued Claude run."""
         rec = self.library.get(piece_id)
-        text = self.library.read_guide_text(piece_id)
         score = self.library.score(piece_id)
-        if text is not None:
-            try:
-                return validate_guide(text, sha256=rec.sha256, bars=len(score.bars))
-            except GuideError:
-                log.warning("cached guide for %s is invalid; rebuilding", piece_id)
-        guide = build_fallback_guide(score, rec.sha256, rec.source_file)
-        self.library.write_guide_text(piece_id, guide.model_dump_json(indent=2))
-        self._set_status(piece_id, active="fallback")
+        with self._io:
+            text = self.library.read_guide_text(piece_id)
+            if text is not None:
+                try:
+                    return validate_guide(text, sha256=rec.sha256, bars=len(score.bars))
+                except GuideError:
+                    log.warning("cached guide for %s is invalid; rebuilding", piece_id)
+            guide = build_fallback_guide(score, rec.sha256, rec.source_file)
+            self.library.write_guide_text(piece_id, guide.model_dump_json(indent=2))
+            self._set_status(piece_id, active="fallback")
         if queue_claude:
             self.queue_claude_guide(piece_id)
         return guide
@@ -106,7 +110,8 @@ class Teacher:
                 except GuideError as exc:
                     error = str(exc)[:1500]
                     continue
-                self.library.write_guide_text(piece_id, guide.model_dump_json(indent=2))
+                with self._io:
+                    self.library.write_guide_text(piece_id, guide.model_dump_json(indent=2))
                 cost = f", ${reply.cost_usd:.2f}" if reply.cost_usd is not None else ""
                 self._set_status(piece_id, active="claude", claude=f"done ({reply.model or 'unknown model'}{cost})")
                 return
