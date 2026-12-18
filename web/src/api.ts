@@ -1,0 +1,151 @@
+// Typed access to the Python server's HTTP API. Shapes mirror server/pianalytics/server.py.
+
+export interface LevelInfo {
+  level: number;
+  xp: number;
+  level_floor: number;
+  next_level_at: number;
+  progress: number;
+}
+export interface Profile {
+  lifetime_score: number;
+  takes: number;
+  level: LevelInfo;
+  streak: { current: number; best: number; last_day: string | null };
+  created_at: string;
+}
+export interface Week {
+  from: string;
+  to: string;
+  takes: number;
+  days_practised: number;
+  xp: number;
+  score: number;
+  clean_runs: number;
+  mean_accuracy: number | null;
+  per_day: { day: string; takes: number }[];
+}
+export interface Piece {
+  id: string;
+  sha256: string;
+  title: string;
+  source_file: string;
+  bars: number;
+  notes: number;
+  duration_s: number;
+  key: string | null;
+  bpm: number | null;
+  imported_at: string;
+  last_played_at: string | null;
+}
+export type SectionStatus = 'locked' | 'learning' | 'mastered' | 'retained';
+export interface SectionProgress {
+  id: string;
+  first_bar: number;
+  last_bar: number;
+  title: string;
+  difficulty: number;
+  status: SectionStatus;
+  rung: number;
+  clean_days: string[];
+  mastered_on: string | null;
+  next_review: string | null;
+  lapses: number;
+}
+export type GenStatus = 'pending' | 'running' | 'done' | 'failed';
+export interface Generation {
+  status: GenStatus;
+  generator: 'model' | 'fallback' | null;
+  model: string | null;
+  error: string | null;
+  cost_usd: number | null;
+  updated_at: string | null;
+  model_role_enabled: boolean;
+  routed_model: string | null;
+  queued: boolean;
+}
+export interface LibraryEntry {
+  piece: Piece;
+  sections: SectionProgress[];
+  counts: Record<SectionStatus, number>;
+  generation: Generation;
+}
+export interface Home {
+  profile: Profile;
+  week: Week;
+  recent: LibraryEntry[];
+  pieces: number;
+  reviews_due: number;
+}
+
+export type Role = 'planner' | 'generator' | 'coach' | 'recap';
+export interface RoleRouting {
+  enabled: boolean;
+  model: string;
+  fallback: boolean;
+}
+export interface Settings {
+  routing: Record<Role, RoleRouting>;
+  audio: { volume: number; reverb: number; play_target: boolean; play_input: boolean };
+  midi: { input_port: string | null; default_source: 'virtual' | 'simulator' | 'midi' };
+  theme: 'dark' | 'light';
+  strictness: 'gentle' | 'standard' | 'strict';
+}
+export interface Thresholds {
+  good_ms: number;
+  outer_ms: number;
+  note_accuracy: number;
+  tempo_tolerance: number;
+  timing_tolerance: number;
+}
+export interface SettingsPayload {
+  settings: Settings;
+  thresholds: Thresholds;
+  meta: { roles: { id: Role; purpose: string }[]; strictness: Record<Settings['strictness'], Thresholds> };
+}
+export interface MidiPorts {
+  available: boolean;
+  ports: string[];
+  error: string | null;
+}
+export interface UploadResult {
+  piece: Piece;
+  created: boolean;
+  sections: number;
+  generation: Generation;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public detail: unknown,
+  ) {
+    super(typeof detail === 'string' ? detail : `request failed (${status})`);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, init);
+  const body = r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new ApiError(r.status, typeof body === 'object' && body && 'detail' in body ? body.detail : body);
+  return body as T;
+}
+
+/** Deep-partial update for PATCH /api/settings. */
+export type SettingsPatch = { [K in keyof Settings]?: Settings[K] extends object ? Partial<{ [J in keyof Settings[K]]: Partial<Settings[K][J]> | Settings[K][J] }> : Settings[K] };
+
+export const api = {
+  home: () => request<Home>('/api/home'),
+  library: () => request<{ pieces: LibraryEntry[] }>('/api/library'),
+  settings: () => request<SettingsPayload>('/api/settings'),
+  patchSettings: (patch: SettingsPatch) =>
+    request<SettingsPayload>('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),
+  midiPorts: () => request<MidiPorts>('/api/midi/ports'),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<UploadResult>('/api/pieces', { method: 'POST', body: form });
+  },
+  deletePiece: (id: string) => request<{ deleted: string }>(`/api/pieces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  regenerate: (id: string) => request<{ model: string }>(`/api/pieces/${encodeURIComponent(id)}/guide/regenerate`, { method: 'POST' }),
+};

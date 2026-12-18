@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import type { Generation, SectionProgress } from './api';
+import { fmtDuration, fmtInt, fmtPercent, fmtRelativeDay, generationLabel, nextSection } from './format';
+import { learnHref, parseRoute } from './router';
+
+const gen = (over: Partial<Generation>): Generation => ({
+  status: 'done', generator: 'fallback', model: null, error: null, cost_usd: null, updated_at: null,
+  model_role_enabled: false, routed_model: null, queued: false, ...over,
+});
+const sec = (id: string, status: SectionProgress['status'], next_review: string | null = null): SectionProgress => ({
+  id, first_bar: 1, last_bar: 8, title: '', difficulty: 2, status, rung: 50, clean_days: [], mastered_on: null, next_review, lapses: 0,
+});
+
+describe('routes', () => {
+  it('parses every screen', () => {
+    expect(parseRoute('')).toEqual({ screen: 'home' });
+    expect(parseRoute('#/')).toEqual({ screen: 'home' });
+    expect(parseRoute('#/library')).toEqual({ screen: 'library' });
+    expect(parseRoute('#/library/abc')).toEqual({ screen: 'library', piece: 'abc' });
+    expect(parseRoute('#/learn/abc?section=s3')).toEqual({ screen: 'learn', piece: 'abc', section: 's3' });
+    expect(parseRoute('#/learn')).toEqual({ screen: 'learn' });
+    expect(parseRoute('#/recap')).toEqual({ screen: 'recap' });
+    expect(parseRoute('#/settings')).toEqual({ screen: 'settings' });
+    expect(parseRoute('#/nowhere')).toEqual({ screen: 'home' });
+  });
+  it('round-trips learn links', () => {
+    expect(parseRoute(learnHref('a b', 's2'))).toEqual({ screen: 'learn', piece: 'a b', section: 's2' });
+  });
+});
+
+describe('formatting', () => {
+  it('formats numbers and durations', () => {
+    expect(fmtInt(1234567)).toBe('1,234,567');
+    expect(fmtDuration(304)).toBe('5:04');
+    expect(fmtDuration(59.6)).toBe('1:00');
+    expect(fmtPercent(0.9512, 1)).toBe('95.1%');
+    expect(fmtPercent(null)).toBe('–');
+  });
+  it('says how long ago', () => {
+    const today = new Date('2026-12-18T10:00:00');
+    expect(fmtRelativeDay(null, today)).toBe('never');
+    expect(fmtRelativeDay('2026-12-18T08:00:00', today)).toBe('today');
+    expect(fmtRelativeDay('2026-12-17T23:00:00', today)).toBe('yesterday');
+    expect(fmtRelativeDay('2026-12-14T09:00:00', today)).toBe('4 days ago');
+    expect(fmtRelativeDay('2026-11-02T09:00:00', today)).toBe('2 Nov');
+  });
+});
+
+describe('generation status', () => {
+  it('describes each state', () => {
+    expect(generationLabel(gen({}))).toEqual({ text: 'Course ready · rule-based', tone: 'plain', busy: false });
+    expect(generationLabel(gen({ generator: 'model', model: 'claude-opus-5-5' })).text).toBe('Course ready · written by claude-opus-5-5');
+    const running = generationLabel(gen({ status: 'running', routed_model: 'claude-sonnet-5-5' }));
+    expect(running.busy && running.text.startsWith('Writing with claude-sonnet-5-5')).toBe(true);
+    expect(generationLabel(gen({ status: 'failed', error: 'x' })).tone).toBe('coral');
+  });
+});
+
+describe('next section', () => {
+  it('prefers a due review, then the section being learnt', () => {
+    const today = new Date('2026-12-18T12:00:00Z');
+    expect(nextSection([sec('s1', 'mastered', '2026-12-20'), sec('s2', 'learning'), sec('s3', 'locked')], today)?.id).toBe('s2');
+    expect(nextSection([sec('s1', 'mastered', '2026-12-18'), sec('s2', 'learning')], today)?.id).toBe('s1');
+    expect(nextSection([sec('s1', 'locked')], today)?.id).toBe('s1');
+    expect(nextSection([], today)).toBeUndefined();
+  });
+});

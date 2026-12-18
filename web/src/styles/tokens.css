@@ -1,0 +1,57 @@
+/* "Conservatory at dusk": design tokens. Components use only these variables. */
+:root,
+[data-theme='dark'] {
+  --ink: #0f1115; /* page background */
+  --surface: #171a21; /* panels */
+  --surface-raised: #1d2129; /* hover, inputs */
+  --hairline: #2a2f3a; /* 1px rules and borders */
+  --text: #f2ede4; /* ivory */
+  --text-muted: rgba(242, 237, 228, 0.62);
+  --text-faint: rgba(242, 237, 228, 0.38);
+  --brass: #c9a24b; /* right hand, XP, primary actions */
+  --brass-soft: rgba(201, 162, 75, 0.16);
+  --brass-glow: rgba(201, 162, 75, 0.55);
+  --teal: #4e8a8c; /* left hand */
+  --teal-soft: rgba(78, 138, 140, 0.18);
+  --coral: #e2574c; /* errors, wrong notes */
+  --coral-soft: rgba(226, 87, 76, 0.14);
+  --sage: #7fa06f; /* success, mastered */
+  --sage-soft: rgba(127, 160, 111, 0.16);
+  --on-brass: #0f1115;
+
+  /* keyboard strip */
+  --ivory-key: #efe8da;
+  --ebony-key: #14161b;
+
+  --font-display: 'Cormorant Garamond', 'Garamond', 'Georgia', serif;
+  --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --radius: 10px;
+  --radius-small: 6px;
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 12px 32px rgba(0, 0, 0, 0.28);
+  --focus: 0 0 0 2px var(--ink), 0 0 0 4px var(--brass);
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --ink: #f4efe6;
+  --surface: #fbf8f2;
+  --surface-raised: #f1ebe0;
+  --hairline: #ddd4c4;
+  --text: #1b1d22;
+  --text-muted: rgba(27, 29, 34, 0.66);
+  --text-faint: rgba(27, 29, 34, 0.42);
+  --brass: #9a7426; /* darkened brass: 4.5:1 on the light surface */
+  --brass-soft: rgba(154, 116, 38, 0.13);
+  --brass-glow: rgba(154, 116, 38, 0.45);
+  --teal: #3a6f71;
+  --teal-soft: rgba(58, 111, 113, 0.14);
+  --coral: #c0413a;
+  --coral-soft: rgba(192, 65, 58, 0.1);
+  --sage: #557548;
+  --sage-soft: rgba(85, 117, 72, 0.14);
+  --on-brass: #fbf8f2;
+  --shadow: 0 1px 2px rgba(27, 29, 34, 0.05), 0 10px 28px rgba(27, 29, 34, 0.08);
+  --focus: 0 0 0 2px var(--ink), 0 0 0 4px var(--brass);
+  color-scheme: light;
+}
