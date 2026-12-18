@@ -28,7 +28,7 @@ from .settings import SECTIONS, Settings
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: lessons
 DB_NAME = "pianalytics.sqlite"  # inside the data folder
 MAX_MIDI_BYTES = 8 * 1024 * 1024
 GEN_STATUS = ("pending", "running", "done", "failed")
@@ -156,12 +156,18 @@ CREATE TABLE IF NOT EXISTS recaps (
     created_at TEXT NOT NULL,
     PRIMARY KEY (scope, week_end)
 );
+CREATE TABLE IF NOT EXISTS lessons (
+    piece_id TEXT PRIMARY KEY REFERENCES pieces(id) ON DELETE CASCADE,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     section TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
 """
-TABLES = ("pieces", "plans", "guides", "sections", "mastery", "reviews", "takes", "coach_streaks", "profile", "recaps", "settings")
+TABLES = ("pieces", "plans", "guides", "sections", "mastery", "reviews", "takes", "coach_streaks", "profile", "recaps", "lessons",
+          "settings")
 
 
 class PieceError(ValueError):
@@ -470,6 +476,17 @@ class Store:
             db.execute("DELETE FROM coach_streaks WHERE piece_id = ?", (piece_id,))
             db.executemany("INSERT INTO coach_streaks (piece_id, bar, streak) VALUES (?,?,?)",
                            [(piece_id, b, s) for b, s in streaks.items() if s > 0])
+
+    # lessons (how the person learns a piece, and where they are in it) -----------------------------------
+    def lesson(self, piece_id: str) -> dict | None:
+        with closing(self._connect()) as db:
+            r = db.execute("SELECT state_json FROM lessons WHERE piece_id = ?", (piece_id,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def save_lesson(self, piece_id: str, state: dict) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO lessons (piece_id, state_json, updated_at) VALUES (?,?,?)",
+                       (piece_id, json.dumps(state, separators=(",", ":")), now_iso()))
 
     # recap wording (model-written, cached per scope and week) -------------------------------------------------
     def recap_text(self, scope: str, week_end: str) -> dict | None:

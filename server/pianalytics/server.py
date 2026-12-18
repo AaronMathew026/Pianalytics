@@ -14,9 +14,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+from .lesson import LessonPrefs, LessonState, ProgressUpdate, apply_progress
 from .playws import register_play_socket
 from .settings import MODEL_NAME_PATTERN, ROLE_PURPOSE, ROLES, STRICTNESS
-from .store import DB_NAME, MAX_MIDI_BYTES, PieceError, Store
+from .store import DB_NAME, MAX_MIDI_BYTES, PieceError, Store, now_iso
 from .teaching import Teacher
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -182,6 +183,50 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
     async def get_recap(piece_id: str, voice: bool = False):
         _piece_or_404(piece_id)
         return await run_in_threadpool(teacher.recap, piece_id, voice)
+
+    # -- lessons: the chosen way of learning a piece and the place in each section --------------------------
+    def _lesson(piece_id: str) -> LessonState:
+        raw = store.lesson(piece_id)
+        try:
+            return LessonState.model_validate(raw) if raw else LessonState()
+        except ValidationError:
+            return LessonState()
+
+    def _invalid(exc: ValidationError) -> HTTPException:
+        return HTTPException(422, [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()])
+
+    @app.get("/api/pieces/{piece_id}/lesson")
+    async def get_lesson(piece_id: str):
+        _piece_or_404(piece_id)
+        return (await run_in_threadpool(_lesson, piece_id)).model_dump()
+
+    @app.put("/api/pieces/{piece_id}/lesson/prefs")
+    async def put_lesson_prefs(piece_id: str, body: dict = Body(...)):
+        _piece_or_404(piece_id)
+        try:
+            prefs = LessonPrefs.model_validate(body)
+        except ValidationError as exc:
+            raise _invalid(exc) from None
+
+        def save():
+            state = _lesson(piece_id).model_copy(update={"prefs": prefs})
+            store.save_lesson(piece_id, state.model_dump())
+            return state.model_dump()
+        return await run_in_threadpool(save)
+
+    @app.post("/api/pieces/{piece_id}/lesson/progress")
+    async def post_lesson_progress(piece_id: str, body: dict = Body(...)):
+        _piece_or_404(piece_id)
+        try:
+            update = ProgressUpdate.model_validate(body)
+        except ValidationError as exc:
+            raise _invalid(exc) from None
+
+        def save():
+            state = apply_progress(_lesson(piece_id), update, now_iso())
+            store.save_lesson(piece_id, state.model_dump())
+            return state.model_dump()
+        return await run_in_threadpool(save)
 
     # -- takes ----------------------------------------------------------------------------------------------
     @app.get("/api/pieces/{piece_id}/takes")

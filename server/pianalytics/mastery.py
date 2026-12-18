@@ -7,7 +7,9 @@
 * A section is *mastered* after two clean runs at 100% on two different days. It then enters spaced review
   at 1, 3 and 7 days after the day it was mastered; a clean review run moves it to the next interval, a
   failed one restarts the 1/3/7 schedule from that day. After the 7-day review it is *retained*.
-* Sections unlock one at a time: the next one opens when the current one is mastered.
+* Sections unlock one at a time: the next one opens after the current one's first clean whole-section run
+  (it has climbed off the bottom rung), so a learner who can play a section through slowly moves on to the
+  next while this one keeps climbing towards mastery and its reviews.
 
 The thresholds are starting values (the plan says to tune them once he has used it), so they live in
 :class:`Thresholds`. Everything here is pure: state in, state out.
@@ -140,12 +142,17 @@ def apply_run(state: SectionState, run_percent: int, check: RunCheck, today: dat
     return Outcome(new, events)
 
 
+def can_play_through(s: SectionState) -> bool:
+    """Has had a clean whole-section run: climbed off the first rung, or mastered."""
+    return s.status in ("mastered", "retained") or (s.status == "learning" and (s.rung > LADDER[0] or bool(s.clean_days)))
+
+
 def unlock_next(states: list[SectionState]) -> list[SectionState]:
-    """Open the first locked section once every section before it is mastered or retained."""
+    """Open the first locked section once every section before it has had a clean whole-section run."""
     out = list(states)
     for i, s in enumerate(out):
         if s.status == "locked":
-            if all(p.status in ("mastered", "retained") for p in out[:i]):
+            if all(can_play_through(p) for p in out[:i]):
                 out[i] = replace(s, status="learning")
             break
     return out

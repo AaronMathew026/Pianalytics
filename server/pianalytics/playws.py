@@ -6,6 +6,8 @@ Client -> server (JSON):
      "profile"?: "learner" | "perfect", "session_step"?: str}
     {"type": "note", "kind": "on" | "off", "pitch": int, "velocity": int}   (virtual keyboard)
     {"type": "stop"}
+    {"type": "listen", "source": "midi" | "virtual", "port"?: str}   (note-by-note learning: raw notes, no take)
+    {"type": "unlisten"}
     {"type": "ping", "client": float}   (clock sync)
 Server -> client:
     {"type": "pong", "client", "server_ms"}
@@ -13,7 +15,12 @@ Server -> client:
     {"type": "judgement", "verdict", "pitch", "time", "expected_id", "offset", "bar", "hand", "wall_ms"?}
     {"type": "note_off", "pitch", "time"}
     {"type": "result", "take_id", "summary", "feedback"?, "latency_ms"}
-    {"type": "error", "message"}
+    {"type": "listening", "source", "port"?}
+    {"type": "input", "kind": "on" | "off", "pitch", "velocity"}   (while listening)
+    {"type": "error", "message", "context"?: "listen"}
+
+Listening and a take never hold the MIDI port at the same time: starting a take closes the listener, and the
+client asks to listen again when it goes back to a note-by-note step.
 
 Nothing in the event path blocks: input threads hand events to the loop, scoring is microseconds, sends
 go through a queue drained by one sender task, and file I/O (saving the take, progress) runs in a worker
@@ -60,7 +67,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
         await ws.accept()
         loop = asyncio.get_running_loop()
         out: asyncio.Queue = asyncio.Queue()
-        cur: dict = {"session": None, "source": None, "ticker": None, "meta": None}
+        cur: dict = {"session": None, "source": None, "ticker": None, "meta": None, "listener": None}
 
         async def sender():
             while True:
@@ -119,7 +126,34 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             except asyncio.CancelledError:
                 pass
 
+        def listen_sink(ev: NoteEvent) -> None:
+            out.put_nowait({"type": "input", "kind": ev.kind, "pitch": ev.pitch, "velocity": ev.velocity})
+
+        async def stop_listen() -> None:
+            src, cur["listener"] = cur["listener"], None
+            if src is not None:
+                await run_in_threadpool(src.stop)
+
+        async def start_listen(req: dict) -> None:
+            if cur["session"] is not None and not cur["session"].finished:
+                out.put_nowait({"type": "error", "message": "a take is running", "context": "listen"})
+                return
+            await stop_listen()
+            kind = req.get("source")
+            if kind != "midi":  # the virtual keyboard is read in the browser itself
+                out.put_nowait({"type": "listening", "source": "virtual"})
+                return
+            source = MidiInputSource(req.get("port") or None)
+            try:
+                await run_in_threadpool(source.start, listen_sink, loop)
+            except Exception as exc:  # e.g. no MIDI device, or the port is busy
+                out.put_nowait({"type": "error", "message": f"could not open the MIDI input: {exc}", "context": "listen"})
+                return
+            cur["listener"] = source
+            out.put_nowait({"type": "listening", "source": "midi", "port": source.port_name})
+
         async def start_take(req: dict) -> None:
+            await stop_listen()  # one owner of the MIDI port at a time
             if cur["session"] is not None and not cur["session"].finished:
                 await end_take()
             piece_id = str(req.get("piece_id", ""))
@@ -181,12 +215,16 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                     await start_take(req)
                 elif typ == "stop":
                     await end_take()
+                elif typ == "listen":
+                    await start_listen(req)
+                elif typ == "unlisten":
+                    await stop_listen()
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            src = cur["source"]
-            if src is not None:
-                await run_in_threadpool(src.stop)
+            for src in (cur["source"], cur["listener"]):
+                if src is not None:
+                    await run_in_threadpool(src.stop)
             if cur["ticker"] is not None:
                 cur["ticker"].cancel()
             out.put_nowait(None)

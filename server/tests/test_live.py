@@ -159,3 +159,55 @@ def test_ws_errors(client_and_piece, monkeypatch):
         err = ws.receive_json()
         assert err["type"] == "error" and "no MIDI input devices" in err["message"]
     assert client.get("/api/midi/ports").json()["ports"] == []
+
+
+class FakePort:
+    """Stands in for mido.open_input: keeps the callback so a test can play notes into it. No hardware."""
+    opened: list["FakePort"] = []
+
+    def __init__(self, name, callback):
+        self.name, self.callback, self.closed = name, callback, False
+        FakePort.opened.append(self)
+
+    def close(self):
+        self.closed = True
+
+
+def test_ws_listen_forwards_raw_notes_and_yields_the_port_to_a_take(client_and_piece, monkeypatch):
+    client, pid = client_and_piece
+    FakePort.opened = []
+    monkeypatch.setattr(mido, "get_input_names", lambda: ["Fake Piano"])
+    monkeypatch.setattr(mido, "open_input", lambda name, callback: FakePort(name, callback))
+    with client.websocket_connect("/ws/play") as ws:
+        ws.send_json({"type": "listen", "source": "virtual"})
+        assert ws.receive_json() == {"type": "listening", "source": "virtual"}  # read in the browser
+        ws.send_json({"type": "listen", "source": "midi"})
+        assert ws.receive_json() == {"type": "listening", "source": "midi", "port": "Fake Piano"}
+        port = FakePort.opened[-1]
+        th = threading.Thread(target=lambda: [port.callback(mido.Message("note_on", note=64, velocity=90)),
+                                              port.callback(mido.Message("note_off", note=64))])
+        th.start()
+        th.join()
+        assert ws.receive_json() == {"type": "input", "kind": "on", "pitch": 64, "velocity": 90}
+        assert ws.receive_json() == {"type": "input", "kind": "off", "pitch": 64, "velocity": 0}
+        # a take takes the port over: the listener is closed first
+        ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 5.0})
+        assert ws.receive_json()["type"] == "started" and port.closed
+        ws.send_json({"type": "listen", "source": "midi"})
+        assert ws.receive_json() == {"type": "error", "message": "a take is running", "context": "listen"}
+        ws.send_json({"type": "stop"})
+        collect_until_result(ws)
+        ws.send_json({"type": "listen", "source": "midi"})
+        assert ws.receive_json()["type"] == "listening"
+        ws.send_json({"type": "unlisten"})
+        ws.send_json({"type": "ping", "client": 1})
+        assert ws.receive_json()["type"] == "pong" and FakePort.opened[-1].closed
+
+
+def test_ws_listen_without_a_piano(client_and_piece, monkeypatch):
+    client, _ = client_and_piece
+    monkeypatch.setattr(mido, "get_input_names", lambda: [])
+    with client.websocket_connect("/ws/play") as ws:
+        ws.send_json({"type": "listen", "source": "midi"})
+        err = ws.receive_json()
+        assert err["type"] == "error" and err["context"] == "listen" and "no MIDI input devices" in err["message"]

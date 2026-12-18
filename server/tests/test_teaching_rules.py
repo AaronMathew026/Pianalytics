@@ -88,10 +88,13 @@ def test_failed_review_restarts_the_schedule():
 def test_sections_unlock_one_at_a_time():
     states = initial_states(["s1", "s2", "s3"])
     assert [s.status for s in states] == ["learning", "locked", "locked"]
-    assert unlock_next(states) == states  # s1 not mastered yet
-    states[0] = SectionState("s1", "mastered", 100, (), "2026-12-02", "2026-12-02")
+    assert unlock_next(states) == states  # s1 never played through cleanly yet
+    states[0] = SectionState("s1", "learning", 70)  # one clean run at 50%: the next section opens
     states = unlock_next(states)
-    assert [s.status for s in states] == ["mastered", "learning", "locked"]
+    assert [s.status for s in states] == ["learning", "learning", "locked"]
+    assert current_section(states).section_id == "s1"  # the planner keeps s1 first until it is mastered
+    assert unlock_next(states) == states  # s2 has not been played through: s3 stays locked
+    states[0] = SectionState("s1", "mastered", 100, (), "2026-12-02", "2026-12-02")
     assert current_section(states).section_id == "s2"
     assert apply_run(states[2], 100, CLEAN, D0).events == ["section is locked"]
 

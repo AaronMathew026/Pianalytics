@@ -241,14 +241,14 @@ def test_mastery_journey(setup):
     assert r["reward"]["score"] > 0 and "first take today" in [p["reason"] for p in r["reward"]["xp"]["parts"]]
     # clean runs climb the ladder, with the bonuses
     r = play(t, score, piece.id, run(50), perfect)
-    assert r["progress"]["events"] == ["climbed to 70%"]
+    assert r["progress"]["events"] == ["climbed to 70%", "s2 unlocked"]  # played through cleanly: on to the next
     assert {p["reason"] for p in r["reward"]["xp"]["parts"]} == {"notes played", "clean run", "tempo rung climbed"}
     assert play(t, score, piece.id, run(70), perfect)["progress"]["events"] == ["climbed to 100%"]
     assert "one more clean run" in play(t, score, piece.id, run(100), perfect)["progress"]["events"][0]
     assert t.states(piece.id)[0].status == "learning"  # same day: not mastered
     today.d = date(2026, 12, 2)
     r = play(t, score, piece.id, run(100), perfect)
-    assert r["progress"]["events"][0].startswith("mastered") and "s2 unlocked" in r["progress"]["events"]
+    assert r["progress"]["events"] == ["mastered: two clean runs on separate days"]
     assert "section mastered" in [p["reason"] for p in r["reward"]["xp"]["parts"]]
     assert [s.status for s in t.states(piece.id)[:3]] == ["mastered", "learning", "locked"]
 
