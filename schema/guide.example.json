@@ -1,0 +1,188 @@
+{
+  "schema_version": "1.0",
+  "piece": {
+    "title": "Generated study in C (test piece)",
+    "source_file": "study.mid",
+    "sha256": "3f5a000000000000000000000000000000000000000000000000000000000000",
+    "key": "C major",
+    "time_signature": "4/4",
+    "tempo_bpm": 120.0,
+    "bars": 16,
+    "duration_s": 32.0,
+    "note_count": 100
+  },
+  "generator": {
+    "kind": "claude",
+    "model": "claude-opus-5-5",
+    "created_at": "2026-12-18T12:00:00+00:00",
+    "notes": null
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "first_bar": 1,
+      "last_bar": 8,
+      "summary": "Opening phrase: right-hand sixteenth runs over a broken-chord bass.",
+      "difficulty": 3,
+      "problems": [
+        {
+          "type": "fast_run",
+          "first_bar": 1,
+          "last_bar": 2,
+          "hand": "R",
+          "description": "Even sixteenths up the C major scale; keep the thumb crossing quiet."
+        },
+        {
+          "type": "jumps",
+          "first_bar": 7,
+          "last_bar": 8,
+          "hand": "L",
+          "description": "Bass octave leap on beat 3; look ahead one beat early."
+        }
+      ],
+      "fingering": [
+        {
+          "bar": 1,
+          "hand": "R",
+          "pitches": [
+            60,
+            62,
+            64,
+            65
+          ],
+          "fingers": [
+            1,
+            2,
+            3,
+            1
+          ]
+        }
+      ],
+      "tempo_ladder": [
+        {
+          "percent": 50,
+          "bpm": 60.0
+        },
+        {
+          "percent": 70,
+          "bpm": 84.0
+        },
+        {
+          "percent": 100,
+          "bpm": 120.0
+        }
+      ],
+      "drills": [
+        {
+          "id": "s1-run",
+          "problem": 0,
+          "instruction": "Right hand alone, bars in a loop, accent every 4th note.",
+          "first_bar": 1,
+          "last_bar": 2,
+          "hands": "R",
+          "tempo_percent": 50
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "first_bar": 9,
+      "last_bar": 16,
+      "summary": "Second phrase: stride left hand under right-hand broken chords.",
+      "difficulty": 4,
+      "problems": [
+        {
+          "type": "jumps",
+          "first_bar": 9,
+          "last_bar": 15,
+          "hand": "L",
+          "description": "Bass note to chord a tenth above on every beat; move from the elbow, land on the chord's top note first."
+        },
+        {
+          "type": "hand_coordination",
+          "first_bar": 9,
+          "last_bar": 12,
+          "hand": "both",
+          "description": "Right-hand eighths keep running while the left hand jumps; the left must not drag the right."
+        },
+        {
+          "type": "chords",
+          "first_bar": 16,
+          "last_bar": 16,
+          "hand": "both",
+          "description": "Held cadence chord in both hands; voice the top note of the right hand."
+        }
+      ],
+      "fingering": [
+        {
+          "bar": 9,
+          "hand": "L",
+          "pitches": [
+            36,
+            48,
+            52,
+            55
+          ],
+          "fingers": [
+            5,
+            5,
+            3,
+            1
+          ],
+          "tip": "Thumb stays on G for the chord."
+        }
+      ],
+      "tempo_ladder": [
+        {
+          "percent": 50,
+          "bpm": 60.0
+        },
+        {
+          "percent": 70,
+          "bpm": 84.0
+        },
+        {
+          "percent": 100,
+          "bpm": 120.0
+        }
+      ],
+      "drills": [
+        {
+          "id": "s2-jump-blind",
+          "problem": 0,
+          "instruction": "Left hand alone: bass note, then land the chord silently on the key surface before pressing.",
+          "first_bar": 9,
+          "last_bar": 10,
+          "hands": "L",
+          "tempo_percent": 50
+        },
+        {
+          "id": "s2-hands",
+          "problem": 1,
+          "instruction": "Hands together at 70%, count aloud in eighths.",
+          "first_bar": 9,
+          "last_bar": 12,
+          "hands": "both",
+          "tempo_percent": 70
+        }
+      ]
+    }
+  ],
+  "hardest_bars": [
+    {
+      "bar": 11,
+      "score": 1.0,
+      "reasons": [
+        "left-hand leaps of a tenth",
+        "hands in different rhythms"
+      ]
+    },
+    {
+      "bar": 2,
+      "score": 0.82,
+      "reasons": [
+        "sixteenth run at 8 notes/s"
+      ]
+    }
+  ]
+}

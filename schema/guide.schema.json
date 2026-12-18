@@ -1,0 +1,470 @@
+{
+  "$defs": {
+    "Drill": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "problem": {
+          "description": "index into the section's problems",
+          "minimum": 0,
+          "title": "Problem",
+          "type": "integer"
+        },
+        "instruction": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Instruction",
+          "type": "string"
+        },
+        "first_bar": {
+          "minimum": 1,
+          "title": "First Bar",
+          "type": "integer"
+        },
+        "last_bar": {
+          "minimum": 1,
+          "title": "Last Bar",
+          "type": "integer"
+        },
+        "hands": {
+          "enum": [
+            "L",
+            "R",
+            "both"
+          ],
+          "title": "Hands",
+          "type": "string"
+        },
+        "tempo_percent": {
+          "enum": [
+            50,
+            70,
+            100
+          ],
+          "title": "Tempo Percent",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "problem",
+        "instruction",
+        "first_bar",
+        "last_bar",
+        "hands",
+        "tempo_percent"
+      ],
+      "title": "Drill",
+      "type": "object"
+    },
+    "Fingering": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "minimum": 1,
+          "title": "Bar",
+          "type": "integer"
+        },
+        "hand": {
+          "enum": [
+            "L",
+            "R"
+          ],
+          "title": "Hand",
+          "type": "string"
+        },
+        "pitches": {
+          "description": "MIDI pitches in playing order",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Pitches",
+          "type": "array"
+        },
+        "fingers": {
+          "description": "1 = thumb ... 5 = little finger, one per pitch",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Fingers",
+          "type": "array"
+        },
+        "tip": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tip"
+        }
+      },
+      "required": [
+        "bar",
+        "hand",
+        "pitches",
+        "fingers"
+      ],
+      "title": "Fingering",
+      "type": "object"
+    },
+    "Generator": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "claude",
+            "fallback"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "model name when kind is claude",
+          "title": "Model"
+        },
+        "created_at": {
+          "description": "ISO-8601 timestamp",
+          "title": "Created At",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "e.g. why the fallback was used",
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "kind",
+        "created_at"
+      ],
+      "title": "Generator",
+      "type": "object"
+    },
+    "HardBar": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "minimum": 1,
+          "title": "Bar",
+          "type": "integer"
+        },
+        "score": {
+          "description": "relative difficulty, 1 = hardest bar of the piece",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Score",
+          "type": "number"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "bar",
+        "score"
+      ],
+      "title": "HardBar",
+      "type": "object"
+    },
+    "PieceInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "source_file": {
+          "description": "file name of the MIDI the guide was built from",
+          "title": "Source File",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "hash of the MIDI bytes; the guide cache key",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "key": {
+          "examples": [
+            "C major",
+            "F# minor"
+          ],
+          "title": "Key",
+          "type": "string"
+        },
+        "time_signature": {
+          "pattern": "^\\d+/\\d+$",
+          "title": "Time Signature",
+          "type": "string"
+        },
+        "tempo_bpm": {
+          "description": "written quarter-note tempo at the start: the 100% rung",
+          "exclusiveMinimum": 0,
+          "title": "Tempo Bpm",
+          "type": "number"
+        },
+        "bars": {
+          "minimum": 1,
+          "title": "Bars",
+          "type": "integer"
+        },
+        "duration_s": {
+          "exclusiveMinimum": 0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "note_count": {
+          "minimum": 1,
+          "title": "Note Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "source_file",
+        "sha256",
+        "key",
+        "time_signature",
+        "tempo_bpm",
+        "bars",
+        "duration_s",
+        "note_count"
+      ],
+      "title": "PieceInfo",
+      "type": "object"
+    },
+    "Problem": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "jumps",
+            "fast_run",
+            "polyrhythm",
+            "chords",
+            "hand_coordination",
+            "repeated_notes",
+            "wide_stretch",
+            "tempo_change",
+            "syncopation",
+            "other"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "first_bar": {
+          "minimum": 1,
+          "title": "First Bar",
+          "type": "integer"
+        },
+        "last_bar": {
+          "minimum": 1,
+          "title": "Last Bar",
+          "type": "integer"
+        },
+        "hand": {
+          "enum": [
+            "L",
+            "R",
+            "both"
+          ],
+          "title": "Hand",
+          "type": "string"
+        },
+        "description": {
+          "description": "one specific sentence",
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "first_bar",
+        "last_bar",
+        "hand",
+        "description"
+      ],
+      "title": "Problem",
+      "type": "object"
+    },
+    "Section": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^s\\d+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "first_bar": {
+          "minimum": 1,
+          "title": "First Bar",
+          "type": "integer"
+        },
+        "last_bar": {
+          "minimum": 1,
+          "title": "Last Bar",
+          "type": "integer"
+        },
+        "summary": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "difficulty": {
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Difficulty",
+          "type": "integer"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/Problem"
+          },
+          "maxItems": 3,
+          "minItems": 2,
+          "title": "Problems",
+          "type": "array"
+        },
+        "fingering": {
+          "items": {
+            "$ref": "#/$defs/Fingering"
+          },
+          "title": "Fingering",
+          "type": "array"
+        },
+        "tempo_ladder": {
+          "items": {
+            "$ref": "#/$defs/TempoStep"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Tempo Ladder",
+          "type": "array"
+        },
+        "drills": {
+          "items": {
+            "$ref": "#/$defs/Drill"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Drills",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "first_bar",
+        "last_bar",
+        "summary",
+        "difficulty",
+        "problems",
+        "tempo_ladder",
+        "drills"
+      ],
+      "title": "Section",
+      "type": "object"
+    },
+    "TempoStep": {
+      "additionalProperties": false,
+      "properties": {
+        "percent": {
+          "enum": [
+            50,
+            70,
+            100
+          ],
+          "title": "Percent",
+          "type": "integer"
+        },
+        "bpm": {
+          "exclusiveMinimum": 0,
+          "title": "Bpm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "percent",
+        "bpm"
+      ],
+      "title": "TempoStep",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "piece": {
+      "$ref": "#/$defs/PieceInfo"
+    },
+    "generator": {
+      "$ref": "#/$defs/Generator"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/Section"
+      },
+      "minItems": 1,
+      "title": "Sections",
+      "type": "array"
+    },
+    "hardest_bars": {
+      "items": {
+        "$ref": "#/$defs/HardBar"
+      },
+      "maxItems": 16,
+      "title": "Hardest Bars",
+      "type": "array"
+    }
+  },
+  "required": [
+    "piece",
+    "generator",
+    "sections"
+  ],
+  "title": "Guide",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AaronMathew026/Pianalytics/schema/guide.schema.json",
+  "description": "Pianalytics learning guide v1.0. Cross-field rules (contiguous 4-16 bar sections covering every bar, ladder bpm = percent x 100% bpm, bars inside their section) are enforced by pianalytics.guide.validate_guide."
+}
