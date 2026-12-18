@@ -18,8 +18,10 @@ from .progress import ProgressStore
 from .score import MidiParseError
 from .teaching import Teacher
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-DEFAULT_DATA = Path(os.environ.get("PIANALYTICS_DATA", Path(__file__).resolve().parent.parent / "data"))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# the built React app (web/dist); until it exists, the previous vanilla UI
+WEB_DIR = next((d for d in (REPO_ROOT / "web" / "dist", REPO_ROOT / "legacy-web") if (d / "index.html").exists()), REPO_ROOT / "web" / "dist")
+DEFAULT_DATA = Path(os.environ.get("PIANALYTICS_DATA", REPO_ROOT / "data"))
 
 
 def overview(score) -> dict:
@@ -135,11 +137,14 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
 
     register_play_socket(app, library, app.state.after_take)
 
-    if WEB_DIR.exists():
-        app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
+    if (WEB_DIR / "index.html").exists():
+        if (WEB_DIR / "assets").is_dir():  # the Vite build: hashed bundles under /assets, hash routing in the page
+            app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+        else:  # the legacy vanilla UI loads everything from /web
+            app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
 
         @app.get("/")
         async def index():
-            return FileResponse(WEB_DIR / "index.html")
+            return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app

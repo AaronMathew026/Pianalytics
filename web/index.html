@@ -1,69 +1,13 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pianalytics</title>
-  <link rel="stylesheet" href="/web/css/style.css">
-  <link rel="icon" href="data:,">
-</head>
-<body>
-  <header class="topbar">
-    <div class="brand">Pianalytics <span class="ver">v2</span></div>
-    <select id="piece-select" aria-label="Piece"><option value="">Choose a piece…</option></select>
-    <label class="btn" for="upload">Import MIDI…</label>
-    <input id="upload" type="file" accept=".mid,.midi,audio/midi" hidden>
-    <nav class="modes" role="tablist">
-      <button data-mode="watch" class="mode active">Watch</button>
-      <button data-mode="practise" class="mode">Practise</button>
-      <button data-mode="replay" class="mode">Replay take</button>
-    </nav>
-    <div class="spacer"></div>
-    <div id="fps" class="fps" title="frames per second / draw time">–</div>
-  </header>
-
-  <main class="layout">
-    <aside class="side">
-      <section id="overview" class="card"><h2>Piece</h2><p class="muted">Import a MIDI file or choose one.</p></section>
-      <section id="plan" class="card" hidden><h2>Today's session</h2><ol id="plan-steps"></ol></section>
-      <section id="recap" class="card"><h2>Weekly recap</h2><button id="recap-btn" class="btn">Show this week</button><div id="recap-text"></div></section>
-      <section id="sections" class="card" hidden><h2>Sections</h2><div id="section-list"></div></section>
-      <section id="takes" class="card" hidden><h2>Takes</h2><div id="take-list"></div></section>
-    </aside>
-
-    <section class="main">
-      <div class="transport">
-        <button id="play" class="btn primary" title="Space">Play</button>
-        <button id="restart" class="btn" title="Back to the start">⏮</button>
-        <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position">
-        <span id="time" class="time">0:00 / 0:00</span>
-        <label>Bars <input id="bar-from" type="number" min="1" value="1"> – <input id="bar-to" type="number" min="1" value="1"></label>
-        <label>Tempo <select id="tempo"><option value="50">50%</option><option value="70">70%</option><option value="100" selected>100%</option></select></label>
-        <label>Hands <select id="hands"><option value="both">Both</option><option value="R">Right</option><option value="L">Left</option></select></label>
-        <label class="check"><input id="mute" type="checkbox"> Mute</label>
-      </div>
-      <div id="live-bar" class="transport live" hidden>
-        <label>Input <select id="source">
-          <option value="virtual">Virtual keyboard (computer keys / mouse)</option>
-          <option value="simulator">Simulated pianist (replays the file)</option>
-          <option value="midi">USB MIDI piano</option>
-        </select></label>
-        <select id="midi-port" hidden></select>
-        <button id="live-start" class="btn primary">Start take</button>
-        <button id="live-stop" class="btn" disabled>Stop</button>
-        <span id="live-status" class="muted"></span>
-      </div>
-      <div id="stage" class="stage">
-        <canvas id="pane-a"></canvas>
-        <canvas id="pane-b" hidden></canvas>
-      </div>
-      <div class="legend">
-        <span><i class="sw r"></i>Right hand</span><span><i class="sw l"></i>Left hand</span>
-        <span><i class="sw t"></i>Early / late</span><span><i class="sw w"></i>Wrong note</span><span><i class="sw g"></i>Missed (ghost)</span>
-      </div>
-      <section id="feedback" class="card feedback" hidden></section>
-    </section>
-  </main>
-  <script type="module" src="/web/js/main.js"></script>
-</body>
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Pianalytics</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

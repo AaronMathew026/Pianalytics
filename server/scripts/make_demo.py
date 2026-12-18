@@ -10,8 +10,9 @@ import argparse
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]  # repository root
+SERVER = ROOT / "server"
+sys.path.insert(0, str(SERVER))
 
 from pianalytics.library import Library  # noqa: E402
 from pianalytics.midigen import generate_test_piece  # noqa: E402

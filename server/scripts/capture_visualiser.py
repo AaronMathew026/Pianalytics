@@ -24,8 +24,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]  # repository root
+SERVER = ROOT / "server"
+sys.path.insert(0, str(SERVER))
 from scripts.make_demo import make_demo  # noqa: E402
 
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -103,7 +104,7 @@ def main() -> None:
     port = free_port()
     env = dict(os.environ, PIANALYTICS_DATA=str(data_dir), PIANALYTICS_CLAUDE="0")
     server = subprocess.Popen([sys.executable, "-m", "uvicorn", "--factory", "pianalytics.server:create_app",
-                               "--port", str(port), "--log-level", "warning"], cwd=ROOT, env=env)
+                               "--port", str(port), "--log-level", "warning"], cwd=SERVER, env=env)
     base = f"http://127.0.0.1:{port}"
     report: dict = {"viewport": VIEWPORT, "piece": {"id": piece_id, "notes": len(score["notes"]), "bars": len(score["bars"]),
                                                      "duration_s": score["duration"]}}
