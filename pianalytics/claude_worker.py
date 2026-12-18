@@ -1,4 +1,5 @@
-"""Background Claude Code runs: one per imported piece (the guide) and one per weekly recap (its wording).
+"""Background Claude Code runs: one per imported piece (the guide) and one per weekly recap wording (redone
+only after new practice that week).
 
 Never in the play loop. The app writes the rule-based guide first and only replaces it if Claude returns a
 guide that passes :func:`pianalytics.guide.validate_guide`; any failure (no ``claude`` binary, not logged in,
