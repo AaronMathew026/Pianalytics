@@ -1,0 +1,39 @@
+{
+  "browser": "159.0.4402.55 (headless)",
+  "simulator": {
+    "server_input_to_frame": {
+      "count": 173,
+      "p50": 2.4,
+      "p95": 4.6,
+      "p99": 10.7,
+      "max": 11.1,
+      "over_20ms": 0
+    },
+    "key_to_frame": {
+      "count": 0
+    },
+    "clock_sync_rtt_ms": 0.9,
+    "status": "Saved take. Input\u2192frame p95 4.6 ms (173 notes); server part p95 0.702 ms"
+  },
+  "virtual_keyboard": {
+    "server_input_to_frame": {
+      "count": 24,
+      "p50": 6.1,
+      "p95": 6.7,
+      "p99": 6.9,
+      "max": 6.9,
+      "over_20ms": 0
+    },
+    "key_to_frame": {
+      "count": 24,
+      "p50": 6.8,
+      "p95": 7.6,
+      "p99": 7.7,
+      "max": 7.7,
+      "over_20ms": 0
+    },
+    "clock_sync_rtt_ms": 0.9,
+    "status": "Saved take. Input\u2192frame p95 6.7 ms (24 notes); key\u2192frame p95 7.6 ms; server part p95 0.308 ms"
+  },
+  "page_errors": []
+}

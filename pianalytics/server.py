@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .library import MAX_MIDI_BYTES, Library
+from .playws import register_play_socket
 from .score import MidiParseError
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -33,6 +34,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Pianalytics", version="2.0.0.dev0")
     library = Library(Path(data_dir) if data_dir else DEFAULT_DATA)
     app.state.library = library
+    app.state.after_take = []  # hooks run after each live take (the teaching engine registers here)
 
     def _piece_or_404(piece_id: str):
         try:
@@ -80,6 +82,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return await run_in_threadpool(library.get_take, piece_id, take_id)
         except KeyError:
             raise HTTPException(404, "no such take") from None
+
+    register_play_socket(app, library, app.state.after_take)
 
     if WEB_DIR.exists():
         app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
