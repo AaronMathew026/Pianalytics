@@ -22,6 +22,7 @@ from .score import Score, parse_midi
 
 MAX_MIDI_BYTES = 8 * 1024 * 1024
 _ID = re.compile(r"^[0-9a-f]{16}$")
+_TAKE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 @dataclass
@@ -116,3 +117,31 @@ class Library:
 
     def write_guide_text(self, piece_id: str, text: str) -> None:
         atomic_write_text(self.guide_path(piece_id), text)
+
+    # -- takes (recorded or simulated attempts, for replay) ---------------------------------------------
+    def save_take(self, piece_id: str, take: dict, take_id: str | None = None) -> str:
+        take_id = take_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+        if not _TAKE_ID.match(take_id):
+            raise ValueError("bad take id")
+        take = {"id": take_id, "piece_id": piece_id, **take}
+        atomic_write_text(self.folder(piece_id) / "takes" / f"{take_id}.json", json.dumps(take))
+        return take_id
+
+    def list_takes(self, piece_id: str) -> list[dict]:
+        d = self.folder(piece_id) / "takes"
+        if not d.exists():
+            return []
+        out = []
+        for f in sorted(d.glob("*.json"), reverse=True):
+            t = json.loads(f.read_text(encoding="utf-8"))
+            out.append({"id": t["id"], "passage": t["passage"], "note_accuracy": t["summary"]["note_accuracy"],
+                        "label": t.get("label")})
+        return out
+
+    def get_take(self, piece_id: str, take_id: str) -> dict:
+        if not _TAKE_ID.match(take_id):
+            raise KeyError(take_id)
+        try:
+            return json.loads((self.folder(piece_id) / "takes" / f"{take_id}.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise KeyError(take_id) from None

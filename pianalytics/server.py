@@ -68,6 +68,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         score = await run_in_threadpool(library.score, piece_id)
         return score.to_dict()
 
+    @app.get("/api/pieces/{piece_id}/takes")
+    async def list_takes(piece_id: str):
+        _piece_or_404(piece_id)
+        return {"takes": await run_in_threadpool(library.list_takes, piece_id)}
+
+    @app.get("/api/pieces/{piece_id}/takes/{take_id}")
+    async def get_take(piece_id: str, take_id: str):
+        _piece_or_404(piece_id)
+        try:
+            return await run_in_threadpool(library.get_take, piece_id, take_id)
+        except KeyError:
+            raise HTTPException(404, "no such take") from None
+
     if WEB_DIR.exists():
         app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
 
