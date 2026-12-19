@@ -169,7 +169,7 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 
 ## The installable apps
 
-A version tag (`git tag v2.1.0 && git push origin v2.1.0`, matching `version` in `server/pyproject.toml`) runs
+A version tag (`git tag v2.2.0 && git push origin v2.2.0`, matching `version` in `server/pyproject.toml`) runs
 `.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
 `SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
 
@@ -186,7 +186,7 @@ cd web && npm ci && npm run build && cd ..
 pip install "./server[midi]" "pyinstaller==6.*"
 python packaging/version.py --win-resource      # Windows only: the exe's version resource
 pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
-iscc /DAppVersion=2.1.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.1.0-windows-x64-setup.exe
+iscc /DAppVersion=2.2.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.2.0-windows-x64-setup.exe
 ```
 
 **Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
@@ -204,7 +204,7 @@ and off through `MidiParser.kt`. Claude Code is off on Android.
 cd web && npm ci && npm run build && cd ..
 python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
 python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
-cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.1.0   # JDK 17, Android SDK 34
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.2.0   # JDK 17, Android SDK 34
 ```
 
 Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -213,13 +213,13 @@ keystore, base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID
 the APK is signed with the debug key, and the workflow keeps it as a build artifact but does not publish it.
 Keep the keystore: an update installs over an earlier version only if it is signed with the same key.
 
-The release key is not in the repository secrets: the 2.1.0 APK was signed locally from a clean checkout of
+The release key is not in the repository secrets: each release APK is signed locally from a clean checkout of
 the tag, with the keystore kept outside the repository, and added to the release with `gh release upload`:
 
 ```sh
 export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
 export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-cd packaging/android && ./gradlew assembleRelease -PappVersion=2.1.0
+cd packaging/android && ./gradlew assembleRelease -PappVersion=2.2.0
 ```
 
 To let the workflow sign and publish the APK itself, add those four secrets to the repository.

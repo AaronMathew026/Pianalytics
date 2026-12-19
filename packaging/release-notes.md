@@ -1,6 +1,13 @@
 Pianalytics {VERSION}: a piece-based piano tutor. Upload a MIDI file, learn it a section at a time with
 falling notes, and get scored takes from your USB MIDI piano.
 
+## New in {VERSION}
+
+- **Tick a section as already complete.** On a course page, tick a section you can already play, from its
+  number or its card. It counts as mastered and the next section opens. Untick it to put its earlier
+  progress back.
+- A new README with animated diagrams of how courses, teaching modes and the tempo ladder work.
+
 ## Install
 
 **Windows 10 and 11:** download `Pianalytics-{VERSION}-windows-x64-setup.exe` and run it. It installs for

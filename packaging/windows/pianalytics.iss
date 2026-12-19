@@ -1,5 +1,5 @@
 ; Inno Setup script for the Windows installer. Built by .github/workflows/release.yml:
-;   iscc /DAppVersion=2.1.0 packaging\windows\pianalytics.iss   (after PyInstaller has made dist\Pianalytics)
+;   iscc /DAppVersion=2.2.0 packaging\windows\pianalytics.iss   (after PyInstaller has made dist\Pianalytics)
 ; Installs for the current user only (no administrator rights needed), into %LOCALAPPDATA%\Programs.
 ; Your pieces and progress live in %LOCALAPPDATA%\Pianalytics and are kept when the app is uninstalled.
 

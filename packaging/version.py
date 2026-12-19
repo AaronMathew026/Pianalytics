@@ -1,6 +1,6 @@
 """Print the app version (from server/pyproject.toml), or write the Windows version resource.
 
-    python packaging/version.py                 -> 2.1.0
+    python packaging/version.py                 -> 2.2.0
     python packaging/version.py --win-resource  -> writes packaging/windows/version_info.txt
 """
 import re

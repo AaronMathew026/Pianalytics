@@ -1,4 +1,4 @@
-# Builds the installable apps and, for a version tag (v2.1.0...), publishes them as a GitHub release:
+# Builds the installable apps and, for a version tag (v2.2.0...), publishes them as a GitHub release:
 #   - Windows: an installer (Inno Setup) and a portable zip, both of the PyInstaller build
 #   - Android: an APK, signed with the release key from the repository secrets (without them it is built and
 #     tested but not published: sign it locally, see BUILD.md, and add it with gh release upload)

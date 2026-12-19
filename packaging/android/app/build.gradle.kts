@@ -1,6 +1,6 @@
 // The Android app: a WebView around the web app, with Python (Pyodide) running the server in the page.
 // Before building, put the page together:  python packaging/android/build_bundle.py
-//   ./gradlew assembleRelease -PappVersion=2.1.0
+//   ./gradlew assembleRelease -PappVersion=2.2.0
 // Release signing comes from the environment (ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
 // ANDROID_KEY_PASSWORD), set by the release workflow from repository secrets; without them the debug key is used.
 plugins {
