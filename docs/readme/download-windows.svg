@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="64" viewBox="0 0 300 64" role="img" aria-label="Download for Windows">
+<title>Download for Windows</title>
+<style>
+@keyframes sweep { 0%, 70% { transform: translateX(-120px); } 100% { transform: translateX(420px); } }.shine { animation: sweep 5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+<defs><clipPath id="b"><rect x="1" y="1" width="298" height="62" rx="32"/></clipPath>
+<linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+<rect x="1" y="1" width="298" height="62" rx="32" fill="#c9a24b" stroke="#c9a24b" stroke-width="1.5"/>
+<g clip-path="url(#b)"><rect class="shine" x="0" y="0" width="90" height="64" fill="url(#s)" transform="skewX(-20)"/></g>
+<g transform="translate(34 32)" fill="none" stroke="#16140f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="-13" y="-12" width="26" height="18" rx="3"/><path d="M-5 12 h10 M0 6 v6"/></g>
+<text x="66" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#16140f" text-anchor="start" >Download for Windows</text>
+<text x="66" y="49" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="rgba(22,20,15,0.7)" text-anchor="start" >Windows 10 and 11 · installer</text>
+</svg>

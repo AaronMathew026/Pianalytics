@@ -62,7 +62,7 @@ are ignored for scoring.
 ## Tests
 
 ```sh
-cd server && ../.venv/bin/python -m pytest     # Python: 187 tests
+cd server && ../.venv/bin/python -m pytest     # Python: 188 tests
 cd web && npm test                             # TypeScript (vitest): 37 tests
 cd web && npm run typecheck                    # tsc, strict
 ```
@@ -71,7 +71,7 @@ Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 187 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | 187 passed on both |
+| pytest, 188 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | 188 passed on both |
 | vitest, 37 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a

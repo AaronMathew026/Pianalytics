@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="64" viewBox="0 0 300 64" role="img" aria-label="Download for Android">
+<title>Download for Android</title>
+<style>
+@keyframes sweep { 0%, 70% { transform: translateX(-120px); } 100% { transform: translateX(420px); } }.shine { animation: sweep 5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+<defs><clipPath id="b"><rect x="1" y="1" width="298" height="62" rx="32"/></clipPath>
+<linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.08"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+<rect x="1" y="1" width="298" height="62" rx="32" fill="#171a21" stroke="#c9a24b" stroke-width="1.5"/>
+<g clip-path="url(#b)"><rect class="shine" x="0" y="0" width="90" height="64" fill="url(#s)" transform="skewX(-20)"/></g>
+<g transform="translate(34 32)" fill="none" stroke="#f2ede4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="-8" y="-14" width="16" height="28" rx="4"/><path d="M-2 9 h4"/></g>
+<text x="66" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#f2ede4" text-anchor="start" >Download for Android</text>
+<text x="66" y="49" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="rgba(242,237,228,0.38)" text-anchor="start" >Android 8 and later · APK</text>
+</svg>

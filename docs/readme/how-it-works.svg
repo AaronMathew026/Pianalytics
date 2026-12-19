@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="290" viewBox="0 0 1200 290" role="img" aria-label="How it works: upload a MIDI file, get a course, learn each section, master it">
+<title>How it works: upload a MIDI file, get a course, learn each section, master it</title>
+<style>
+.dot { animation: travel 8.0s cubic-bezier(.6,0,.4,1) infinite; }
+@keyframes travel { 0% { transform: translateX(0); opacity: 0; } 4% { opacity: 1; } 78% { transform: translateX(900px); opacity: 1; } 86%, 100% { transform: translateX(900px); opacity: 0; } }
+@keyframes ring0 { 0%, 0.0% { stroke-opacity: 0; transform: scale(0.92); } 2.0% { stroke-opacity: 1; transform: scale(1.06); } 14.0%, 100% { stroke-opacity: 0.0; transform: scale(1); } }
+.ring0 { transform-box: fill-box; transform-origin: center; animation: ring0 8.0s ease-out infinite; }
+@keyframes ring1 { 0%, 24.0% { stroke-opacity: 0; transform: scale(0.92); } 28.0% { stroke-opacity: 1; transform: scale(1.06); } 40.0%, 100% { stroke-opacity: 0.0; transform: scale(1); } }
+.ring1 { transform-box: fill-box; transform-origin: center; animation: ring1 8.0s ease-out infinite; }
+@keyframes ring2 { 0%, 50.0% { stroke-opacity: 0; transform: scale(0.92); } 54.0% { stroke-opacity: 1; transform: scale(1.06); } 66.0%, 100% { stroke-opacity: 0.0; transform: scale(1); } }
+.ring2 { transform-box: fill-box; transform-origin: center; animation: ring2 8.0s ease-out infinite; }
+@keyframes ring3 { 0%, 76.0% { stroke-opacity: 0; transform: scale(0.92); } 80.0% { stroke-opacity: 1; transform: scale(1.06); } 92.0%, 100% { stroke-opacity: 0.0; transform: scale(1); } }
+.ring3 { transform-box: fill-box; transform-origin: center; animation: ring3 8.0s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+<rect x="1" y="1" width="1198" height="288" rx="22" fill="#0f1115" stroke="#2a2f3a" stroke-width="1.5"/><line x1="208" y1="112" x2="392" y2="112" stroke="#2a2f3a" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><line x1="508" y1="112" x2="692" y2="112" stroke="#2a2f3a" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><line x1="808" y1="112" x2="992" y2="112" stroke="#2a2f3a" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<circle class="dot" cx="150" cy="112" r="6" fill="#c9a24b"/>
+<g>
+<circle cx="150" cy="112" r="46" fill="#171a21" stroke="#2a2f3a" stroke-width="1.5"/>
+<circle class="ring0" cx="150" cy="112" r="52" fill="none" stroke="#c9a24b" stroke-width="2" stroke-opacity="0"/>
+<g transform="translate(150 112)"><path d="M-15 -20 h20 l10 10 v30 h-30 z" fill="none" stroke="#f2ede4" stroke-width="2.4" stroke-linejoin="round"/><path d="M5 -20 v10 h10" fill="none" stroke="#f2ede4" stroke-width="2.4" stroke-linejoin="round"/><circle cx="-3" cy="12" r="4.5" fill="#c9a24b"/><path d="M1.5 12 v-17 l7 3" fill="none" stroke="#c9a24b" stroke-width="2.4" stroke-linecap="round"/></g>
+<circle cx="184" cy="78" r="13" fill="#0f1115" stroke="#2a2f3a"/><text x="184" y="82.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#c9a24b" text-anchor="middle" >1</text>
+<text x="150" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f2ede4" text-anchor="middle" >Upload a MIDI file</text>
+<text x="150" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >Any .mid: a whole piece or a part.</text><text x="150" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" ></text>
+</g><g>
+<circle cx="450" cy="112" r="46" fill="#171a21" stroke="#2a2f3a" stroke-width="1.5"/>
+<circle class="ring1" cx="450" cy="112" r="52" fill="none" stroke="#c9a24b" stroke-width="2" stroke-opacity="0"/>
+<g transform="translate(450 112)"><rect x="-20" y="-17" width="40" height="8" rx="4" fill="#7fa06f"/><rect x="-20" y="-4" width="30" height="8" rx="4" fill="#c9a24b"/><rect x="-20" y="9" width="36" height="8" rx="4" fill="#2a2f3a"/></g>
+<circle cx="484" cy="78" r="13" fill="#0f1115" stroke="#2a2f3a"/><text x="484" y="82.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#c9a24b" text-anchor="middle" >2</text>
+<text x="450" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f2ede4" text-anchor="middle" >Get a course</text>
+<text x="450" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >Sections, the hard bars and why,</text><text x="450" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >fingering and drills.</text>
+</g><g>
+<circle cx="750" cy="112" r="46" fill="#171a21" stroke="#2a2f3a" stroke-width="1.5"/>
+<circle class="ring2" cx="750" cy="112" r="52" fill="none" stroke="#c9a24b" stroke-width="2" stroke-opacity="0"/>
+<g transform="translate(750 112)"><rect x="-21.0" y="-14" width="9.5" height="28" rx="2" fill="#f2ede4"/><rect x="-10.5" y="-14" width="9.5" height="28" rx="2" fill="#f2ede4"/><rect x="0.0" y="-14" width="9.5" height="28" rx="2" fill="#f2ede4"/><rect x="10.5" y="-14" width="9.5" height="28" rx="2" fill="#f2ede4"/><rect x="-14.0" y="-14" width="6" height="16" rx="1.5" fill="#1b1e25"/><rect x="-3.5" y="-14" width="6" height="16" rx="1.5" fill="#1b1e25"/><rect x="7.0" y="-14" width="6" height="16" rx="1.5" fill="#1b1e25"/><rect x="-14" y="-24" width="6" height="8" rx="2" fill="#c9a24b"/></g>
+<circle cx="784" cy="78" r="13" fill="#0f1115" stroke="#2a2f3a"/><text x="784" y="82.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#c9a24b" text-anchor="middle" >3</text>
+<text x="750" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f2ede4" text-anchor="middle" >Learn each section</text>
+<text x="750" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >Note by note, then in time,</text><text x="750" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >with live scoring and a coach.</text>
+</g><g>
+<circle cx="1050" cy="112" r="46" fill="#171a21" stroke="#2a2f3a" stroke-width="1.5"/>
+<circle class="ring3" cx="1050" cy="112" r="52" fill="none" stroke="#c9a24b" stroke-width="2" stroke-opacity="0"/>
+<g transform="translate(1050 112)"><rect x="-20" y="4" width="10" height="12" rx="2" fill="#c9a24b" fill-opacity="0.55"/><rect x="-6" y="-4" width="10" height="20" rx="2" fill="#c9a24b" fill-opacity="0.8"/><rect x="8" y="-14" width="10" height="30" rx="2" fill="#c9a24b"/><path d="M-16 -16 l5 5 l9 -10" fill="none" stroke="#7fa06f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<circle cx="1084" cy="78" r="13" fill="#0f1115" stroke="#2a2f3a"/><text x="1084" y="82.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#c9a24b" text-anchor="middle" >4</text>
+<text x="1050" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f2ede4" text-anchor="middle" >Master it</text>
+<text x="1050" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >Climb 50%, 70%, 100%; reviews</text><text x="1050" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="middle" >after 1, 3 and 7 days keep it.</text>
+</g>
+</svg>
