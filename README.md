@@ -8,7 +8,22 @@ mastered sections stay mastered.
 
 ![Practising a section: the coach after a take](docs/evidence/teaching-demo.png)
 
-## Run it
+## Install
+
+Installable apps are on the [Releases page](https://github.com/AaronMathew026/Pianalytics/releases):
+
+- **Windows 10 and 11:** `Pianalytics-<version>-windows-x64-setup.exe` installs for your user (no
+  administrator rights) and adds a Start menu entry. The app runs its server in the background and opens in
+  its own window; your data stays in `%LOCALAPPDATA%\Pianalytics`. The installer is not code-signed, so
+  SmartScreen asks first (**More info**, then **Run anyway**). A portable zip is there too.
+- **Android 8 and later:** `Pianalytics-<version>-android.apk`. Open it on the device and allow installs from
+  that app when Android asks. It needs no permissions and works offline: the same Python server runs inside
+  the app (Pyodide). A USB MIDI piano connects with an OTG cable. Claude Code cannot run on a phone, so
+  Android courses use the quick guide.
+
+How the apps are built is in [BUILD.md](BUILD.md#the-installable-apps).
+
+## Run it from source
 
 ```sh
 ./run.sh            # Linux, macOS, Git Bash

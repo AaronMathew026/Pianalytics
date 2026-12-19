@@ -71,7 +71,7 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         yield
         teacher.shutdown()
 
-    app = FastAPI(title="Pianalytics", version="2.1.0.dev0", lifespan=lifespan)
+    app = FastAPI(title="Pianalytics", version="2.1.0", lifespan=lifespan)
     app.state.store = store
     app.state.teacher = teacher
 

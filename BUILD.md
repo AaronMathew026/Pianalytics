@@ -62,7 +62,7 @@ are ignored for scoring.
 ## Tests
 
 ```sh
-cd server && ../.venv/bin/python -m pytest     # Python: 181 tests
+cd server && ../.venv/bin/python -m pytest     # Python: 187 tests
 cd web && npm test                             # TypeScript (vitest): 37 tests
 cd web && npm run typecheck                    # tsc, strict
 ```
@@ -71,7 +71,7 @@ Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 181 tests | Linux, Python 3.11 | 181 passed |
+| pytest, 187 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | 187 passed on both |
 | vitest, 37 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
@@ -167,6 +167,65 @@ model cost between $0.09 and $1.30 each for the small pieces the test suite gene
 runs, and a long piece costs more. The two-step pipeline has not yet been run against the real CLI (see below).
 Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models per role in Settings.
 
+## The installable apps
+
+A version tag (`git tag v2.1.0 && git push origin v2.1.0`, matching `version` in `server/pyproject.toml`) runs
+`.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
+`SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
+
+**Windows** (`packaging/windows`). `pianalytics.desktop` is the app: it starts the server on a free local
+port, keeps data in `%LOCALAPPDATA%\Pianalytics` (log in `desktop.log`), opens Edge or Chrome in app mode on
+it, and stops the server when that window closes. Starting it again while open just opens another window. On
+first run it adds a one-minute practice piece. PyInstaller (`pianalytics.spec`) bundles Python, the server
+and `web/dist` into one folder; Inno Setup (`pianalytics.iss`) makes a per-user installer of it. The workflow
+smoke-tests the built exe (`Pianalytics.exe --smoke` checks the API, the page and the play WebSocket), then
+installs it silently, checks the Start menu entry, smoke-tests the installed copy and uninstalls it.
+
+```sh
+cd web && npm ci && npm run build && cd ..
+pip install "./server[midi]" "pyinstaller==6.*"
+python packaging/version.py --win-resource      # Windows only: the exe's version resource
+pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
+iscc /DAppVersion=2.1.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.1.0-windows-x64-setup.exe
+```
+
+**Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
+`build_bundle.py` puts together `app/src/main/assets/www` from `web/dist`, the Pyodide release (Python 3.14
+compiled to WebAssembly), its pydantic, Starlette and anyio packages, FastAPI, mido and python-multipart, and
+`server/pianalytics`. Every download is checked against a fixed hash. In the page, `web/shim.js` starts
+Python and answers the app's `fetch('/api/...')` calls and its `/ws/play` WebSocket by calling the FastAPI app
+directly (`pianalytics/embedded.py`); nothing listens on a port and the app needs no permissions. Pyodide has
+no threads, so sync endpoints run inline and the simulated pianist plays from an asyncio task. The database
+is in `/data`, kept in IndexedDB and saved after every change. USB MIDI comes from Android's MIDI service:
+`MidiBridge.kt` lists and opens devices for the page (`window.PianalyticsAndroid`) and passes every note on
+and off through `MidiParser.kt`. Claude Code is off on Android.
+
+```sh
+cd web && npm ci && npm run build && cd ..
+python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
+python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.1.0   # JDK 17, Android SDK 34
+```
+
+Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`; the workflow fills them from the repository secrets `ANDROID_KEYSTORE_B64` (the
+keystore, base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them
+the APK is signed with the debug key, and the workflow keeps it as a build artifact but does not publish it.
+Keep the keystore: an update installs over an earlier version only if it is signed with the same key.
+
+The release key is not in the repository secrets: the 2.1.0 APK was signed locally from a clean checkout of
+the tag, with the keystore kept outside the repository, and added to the release with `gh release upload`:
+
+```sh
+export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
+export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+cd packaging/android && ./gradlew assembleRelease -PappVersion=2.1.0
+```
+
+To let the workflow sign and publish the APK itself, add those four secrets to the repository.
+
+`python packaging/make_icons.py` redraws the app icons (Windows `.ico`, Android launcher icons).
+
 ## What has and has not been tested
 
 | Area | Status |
@@ -181,3 +240,5 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 | Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners, in pytest and in the browser (an injected stand-in that returns valid answers); **it has not been run against the real CLI**, so the quality of real plans and whether real guides keep to them is unverified. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
 | Browsers other than Edge and headless Chromium | Not tried. |
+| Windows app (PyInstaller build, installer) | The same spec was built with PyInstaller on Linux and the frozen app passed `--smoke` and the full browser drive (lessons, play bars, a paused take). The Windows build, the installer, a silent install, the installed app's smoke test and the uninstall run on the GitHub Windows runner in the release workflow. **Not run on a person's Windows PC**, and the app-mode window (Edge `--app`) was not seen on screen. |
+| Android app | The page (`assets/www`) was tested in headless Chromium, at desktop and phone size with touch: Python starts in about 3.5 s, uploads, lessons, two-finger chords on the on-screen keys, a simulated take, a paused take, the data surviving a reload, and USB MIDI through a stand-in for the Android shell (`test_bundle.py`). The APK was built and inspected (package, version, no permissions, assets, signature), and the MIDI byte parser has JVM unit tests. **The APK has not been run on a phone, tablet or emulator** (no emulator could run on the build machine), so the WebView shell, the file picker, IndexedDB in the WebView and Android MIDI with a real piano are unverified. |

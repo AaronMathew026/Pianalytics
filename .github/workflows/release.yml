@@ -1,0 +1,196 @@
+# Builds the installable apps and, for a version tag (v2.1.0...), publishes them as a GitHub release:
+#   - Windows: an installer (Inno Setup) and a portable zip, both of the PyInstaller build
+#   - Android: an APK, signed with the release key from the repository secrets (without them it is built and
+#     tested but not published: sign it locally, see BUILD.md, and add it with gh release upload)
+# Run it by hand (Actions > Release > Run workflow) to build the files without releasing them.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(python packaging/version.py)" = "$GITHUB_REF_NAME"
+      - name: Python tests
+        env:
+          PIANALYTICS_CLAUDE: "0"
+        run: |
+          pip install -e './server[dev]'
+          cd server && python -m pytest
+      - name: Web tests and build
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm test
+          npm run build
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    env:
+      PIANALYTICS_CLAUDE: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build the web app
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+      - name: Build the app (PyInstaller)
+        run: |
+          pip install "./server[midi]" "pyinstaller==6.*"
+          python packaging/version.py --win-resource
+          pyinstaller packaging/windows/pianalytics.spec --noconfirm
+      - name: Smoke test the built app
+        shell: pwsh
+        run: |
+          $env:PIANALYTICS_DATA = Join-Path $env:RUNNER_TEMP 'smoke-data'
+          $p = Start-Process -FilePath dist\Pianalytics\Pianalytics.exe -ArgumentList '--smoke' -Wait -PassThru
+          Get-Content (Join-Path $env:PIANALYTICS_DATA 'desktop.log')
+          if ($p.ExitCode -ne 0) { throw "smoke test failed ($($p.ExitCode))" }
+      - name: Build the installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $v = python packaging/version.py
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVersion=$v" packaging\windows\pianalytics.iss
+          if ($LASTEXITCODE -ne 0) { throw 'iscc failed' }
+          Compress-Archive -Path dist\Pianalytics -DestinationPath "dist\Pianalytics-$v-windows-x64-portable.zip"
+      - name: Install, start and uninstall
+        shell: pwsh
+        run: |
+          $v = python packaging/version.py
+          $setup = Start-Process -FilePath "dist\Pianalytics-$v-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "install failed ($($setup.ExitCode))" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Pianalytics\Pianalytics.exe'
+          if (-not (Test-Path $app)) { throw "not installed at $app" }
+          if (-not (Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pianalytics\Pianalytics.lnk'))) { throw 'no Start menu shortcut' }
+          $env:PIANALYTICS_DATA = Join-Path $env:RUNNER_TEMP 'installed-data'
+          $p = Start-Process -FilePath $app -ArgumentList '--smoke' -Wait -PassThru
+          Get-Content (Join-Path $env:PIANALYTICS_DATA 'desktop.log')
+          if ($p.ExitCode -ne 0) { throw "the installed app failed its smoke test ($($p.ExitCode))" }
+          Start-Process -FilePath (Join-Path $env:LOCALAPPDATA 'Programs\Pianalytics\unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          # the uninstaller hands over to a copy of itself, so wait for the files to go
+          for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $app) { throw 'uninstall left the app behind' }
+          Write-Host "installed, started and uninstalled $v"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/Pianalytics-*-setup.exe
+            dist/Pianalytics-*-portable.zip
+          if-no-files-found: error
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build the web app
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+      - name: Put the page together (web app, Pyodide, the server)
+        run: python packaging/android/build_bundle.py
+      - name: Test the page in Chromium
+        run: |
+          pip install ./server playwright
+          python -m playwright install --with-deps chromium
+          python packaging/android/test_bundle.py
+      - name: Build the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          v=$(python packaging/version.py)
+          name="Pianalytics-$v-android.apk"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          else
+            # without the release key the APK is signed with a throwaway debug key: it is kept as a build
+            # artifact but never published, since later versions could not install over it
+            echo "::warning::no release signing key in the secrets: the APK is debug-signed and is not published"
+            name="Pianalytics-$v-android-debug-signed.apk"
+          fi
+          cd packaging/android
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PappVersion="$v"
+          rm -f "$RUNNER_TEMP/release.jks"
+          mkdir -p ../../dist
+          cp app/build/outputs/apk/release/app-release.apk "../../dist/$name"
+      - name: Check the APK's signature
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --verbose --print-certs dist/Pianalytics-*-android.apk | grep -E "Verified|Signer #1 certificate (DN|SHA-256)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: dist/Pianalytics-*-android.apk
+          if-no-files-found: error
+
+  release:
+    needs: [windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(python3 packaging/version.py)
+          cd dist
+          rm -f Pianalytics-*-debug-signed.apk   # see the android job: only a release-signed APK is published
+          sha256sum Pianalytics-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sed "s/{VERSION}/$v/g" ../packaging/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" Pianalytics-* SHA256SUMS.txt --title "Pianalytics $v" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
