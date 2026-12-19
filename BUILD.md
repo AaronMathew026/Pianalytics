@@ -181,7 +181,7 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 
 ## The installable apps
 
-A version tag (`git tag v2.3.0 && git push origin v2.3.0`, matching `version` in `server/pyproject.toml`) runs
+A version tag (`git tag v2.3.1 && git push origin v2.3.1`, matching `version` in `server/pyproject.toml`) runs
 `.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
 `SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
 
@@ -203,14 +203,14 @@ closed, or at once from the banner's **Restart to update**, which adds `/relaunc
 app again (`[Run]` in `pianalytics.iss`). Settings > Updates switches this off (`updates.auto`) and has
 **Check now**. The portable zip (no `unins000.exe` beside the exe) and runs from source never install anything;
 they only show that a new version is out, with a link. Copies of 2.2.0 and earlier have no updater: install
-2.3.0 by hand once.
+2.3.1 by hand once.
 
 ```sh
 cd web && npm ci && npm run build && cd ..
 pip install "./server[midi]" "pyinstaller==6.*"
 python packaging/version.py --win-resource      # Windows only: the exe's version resource
 pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
-iscc /DAppVersion=2.3.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.3.0-windows-x64-setup.exe
+iscc /DAppVersion=2.3.1 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.3.1-windows-x64-setup.exe
 ```
 
 **Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
@@ -228,7 +228,7 @@ and off through `MidiParser.kt`. Claude Code is off on Android.
 cd web && npm ci && npm run build && cd ..
 python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
 python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
-cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.3.0   # JDK 17, Android SDK 34
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.3.1   # JDK 17, Android SDK 34
 ```
 
 Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -243,7 +243,7 @@ the tag, with the keystore kept outside the repository, and added to the release
 ```sh
 export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
 export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-cd packaging/android && ./gradlew assembleRelease -PappVersion=2.3.0
+cd packaging/android && ./gradlew assembleRelease -PappVersion=2.3.1
 ```
 
 **Updates (Android).** `Updater.kt` checks the latest GitHub release when the app opens (at most every 6 hours).
@@ -272,7 +272,7 @@ To let the workflow sign and publish the APK itself, add those four secrets to t
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
 | Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners in pytest, and was run twice against the real CLI on 2026-12-19 with `claude-haiku-5-5` for both steps on an 8-bar generated study: both runs produced a valid plan and a guide that kept to it at the first attempt, and the second run was watched in the browser (the AI plan tab's live sections, progress, log and plan; the Library card's progress). Longer pieces, other models and the retry path have not been run for real. |
-| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.0 updating itself to a later release) has not happened yet, since no later release exists. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |
+| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.1 updating itself to a later release) has not happened yet, since no later release exists. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
 | Browsers other than Edge and headless Chromium | Not tried. |
 | Windows app (PyInstaller build, installer) | The same spec was built with PyInstaller on Linux and the frozen app passed `--smoke` and the full browser drive (lessons, play bars, a paused take). The Windows build, the installer, a silent install, the installed app's smoke test and the uninstall run on the GitHub Windows runner in the release workflow. **Not run on a person's Windows PC**, and the app-mode window (Edge `--app`) was not seen on screen. |

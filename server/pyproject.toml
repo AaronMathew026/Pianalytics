@@ -1,6 +1,6 @@
 [project]
 name = "pianalytics"
-version = "2.3.0"
+version = "2.3.1"
 description = "A piece-based piano tutor: MIDI intake, sectional learning guides, live scoring and falling-notes practice."
 requires-python = ">=3.11"
 dependencies = [

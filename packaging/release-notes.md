@@ -1,7 +1,15 @@
 Pianalytics {VERSION}: a piece-based piano tutor. Upload a MIDI file, learn it a section at a time with
 falling notes, and get scored takes from your USB MIDI piano.
 
-## New in {VERSION}
+## Fixed in {VERSION}
+
+- **The Windows app could open on "127.0.0.1 refused to connect".** When Windows gave the app a compatibility
+  setting, Edge restarted itself as it opened the window; the app took that for the window closing and
+  stopped. It now starts Edge without that setting and stays running for as long as its window is open.
+  Pianalytics 2.3.0 could not update itself past this, so install this version by hand once; later versions
+  arrive automatically.
+
+## New in 2.3
 
 - **Watch Claude build your course.** A course page now has two tabs: **Quick guide** (or **Full AI course**
   once it has arrived) and **AI plan**. The AI plan tab shows both steps live while Claude Code works: a
@@ -45,7 +53,7 @@ adapter.
 - The Android app was built and its page was tested in Chromium, but it has not yet been run on a phone,
   tablet or emulator, and USB MIDI on Android has not been tried with a real piano. Its updater is built and
   unit-tested but has not been run on a device either.
-- Copies of Pianalytics 2.2.0 and earlier have no updater: install this version by hand once.
+- Copies of Pianalytics 2.3.0 and earlier cannot update to this version themselves: install it by hand once.
 - The Windows installer was built and smoke-tested (install, start, update in place, uninstall) on a GitHub
   Windows runner, not on a person's PC. The updater's download and checksum check were tried against the real
   GitHub release.

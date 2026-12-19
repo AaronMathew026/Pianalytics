@@ -82,6 +82,59 @@ def browser_command(url: str, profile: Path) -> list[str] | None:
             "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required", "--window-size=1280,860"]
 
 
+def browser_env() -> dict[str, str]:
+    """The environment for the window's browser. Without ``__COMPAT_LAYER`` (a Windows compatibility shim the app can
+    inherit, for example when the installer starts it): Edge given one relaunches itself without it and the process
+    we started exits at once, which looked like the window closing and stopped the server under the open window."""
+    return {k: v for k, v in os.environ.items() if k.upper() != "__COMPAT_LAYER"}
+
+
+def profile_in_use(profile: Path) -> bool:
+    """Is a browser using this profile? Chromium holds ``<profile>/lockfile`` open, undeletable, while it runs (on
+    Windows), whichever of its processes that is: a relaunched copy, or one a second launch handed its window to."""
+    lock = profile / "lockfile"
+    if not lock.exists():
+        return False
+    try:
+        lock.unlink()  # only possible when no browser holds it; Chromium makes a new one when it starts
+        return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def wait_for_window(proc: subprocess.Popen, profile: Path, settle_s: float = 15.0, poll_s: float = 0.5) -> None:
+    """Return when the app's window is closed: the browser we started has exited and no browser holds the profile."""
+    started = time.monotonic()
+    proc.wait()
+    if sys.platform != "win32":
+        return
+    quick = time.monotonic() - started < settle_s
+    if quick:  # it exited at once: it may have relaunched itself or handed over; give the new process time to start
+        deadline = time.monotonic() + settle_s
+        while not profile_in_use(profile) and time.monotonic() < deadline:
+            time.sleep(poll_s)
+    while profile_in_use(profile):
+        time.sleep(poll_s)
+
+
+def close_profile_windows(profile: Path) -> None:
+    """Close every browser process using the app's profile (and no other): "Restart to update" closes the window,
+    which may belong to a process other than the one we started."""
+    if sys.platform != "win32":
+        return
+    needle = str(profile).replace("'", "''")
+    script = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' OR Name='chrome.exe'\" | "
+              f"Where-Object {{ $_.CommandLine -like '*{needle}*' }} | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def redirect_output(log: Path) -> None:
     """A windowed exe has no console: send output to the log, so the server's logging has somewhere to go."""
     if sys.stdout is None or sys.stderr is None:
@@ -123,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             url = json.loads(state.read_text(encoding="utf-8"))["url"]
             if answers(url + "api/settings"):
                 cmd = browser_command(url, data / "window")
-                subprocess.Popen(cmd) if cmd and not args.browser else webbrowser.open(url)
+                subprocess.Popen(cmd, env=browser_env()) if cmd and not args.browser else webbrowser.open(url)
                 return 0
         except (OSError, ValueError, KeyError):
             pass
@@ -179,19 +232,21 @@ def main(argv: list[str] | None = None) -> int:
 
     state.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
     window: subprocess.Popen | None = None
+    profile = data / "window"
 
     def close_for_update() -> None:  # "Restart to update": the installer is running; close the window and stop
         server.should_exit = True
         if window is not None and window.poll() is None:
             window.terminate()
+        close_profile_windows(profile)
 
     updater.on_exit_request = close_for_update
     updater.start_background()
     try:
-        cmd = None if args.browser else browser_command(url, data / "window")
+        cmd = None if args.browser else browser_command(url, profile)
         if cmd:
-            window = subprocess.Popen(cmd)
-            window.wait()  # returns when the window is closed
+            window = subprocess.Popen(cmd, env=browser_env())
+            wait_for_window(window, profile)  # returns when the window is closed
         else:
             webbrowser.open(url)
             thread.join()  # until the process is ended
