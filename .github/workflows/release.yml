@@ -97,7 +97,9 @@ jobs:
           Get-Content (Join-Path $env:PIANALYTICS_DATA 'desktop.log')
           if ($p.ExitCode -ne 0) { throw "the installed app failed its smoke test ($($p.ExitCode))" }
           # the update path ("Restart to update"): a silent install over the installed app with /relaunch=1 opens it again
-          $up = Start-Process -FilePath "dist\Pianalytics-$v-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/relaunch=1' -Wait -PassThru
+          # (not Start-Process -Wait: that also waits for the reopened app, a child of the installer, which keeps running)
+          $up = Start-Process -FilePath "dist\Pianalytics-$v-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/relaunch=1' -PassThru
+          if (-not $up.WaitForExit(300000)) { throw 'the update install did not finish in 5 minutes' }
           if ($up.ExitCode -ne 0) { throw "the update install failed ($($up.ExitCode))" }
           $reopened = $false
           for ($i = 0; $i -lt 30 -and -not $reopened; $i++) { Start-Sleep -Seconds 1; $reopened = [bool](Get-Process Pianalytics -ErrorAction SilentlyContinue) }
