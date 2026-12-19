@@ -202,8 +202,8 @@ installer runs silently (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICA
 closed, or at once from the banner's **Restart to update**, which adds `/relaunch=1` so the installer opens the
 app again (`[Run]` in `pianalytics.iss`). Settings > Updates switches this off (`updates.auto`) and has
 **Check now**. The portable zip (no `unins000.exe` beside the exe) and runs from source never install anything;
-they only show that a new version is out, with a link. Copies of 2.2.0 and earlier have no updater: install
-2.3.1 by hand once.
+they only show that a new version is out, with a link. Copies of 2.2.0 and earlier have no updater, and 2.3.0
+stopped before its first check (the Edge relaunch fixed in 2.3.1): install 2.3.1 by hand once.
 
 ```sh
 cd web && npm ci && npm run build && cd ..
