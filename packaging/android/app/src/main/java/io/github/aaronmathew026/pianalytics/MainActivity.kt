@@ -25,11 +25,13 @@ import java.io.IOException
 /**
  * The whole app is one WebView. The page (the web app, Python and the server, from assets/www) is served
  * from https://appassets.androidplatform.net, so it is a secure origin with IndexedDB, Web Audio and
- * WebAssembly. Python answers the page's API calls inside the page; nothing goes over the network.
+ * WebAssembly. Python answers the page's API calls inside the page; nothing goes over the network except the
+ * update check (see [Updater]).
  */
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var midi: MidiBridge
+    private lateinit var updater: Updater
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     private val pickFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -107,6 +109,9 @@ class MainActivity : ComponentActivity() {
         })
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("https://$HOST/")
+
+        updater = Updater(this)
+        if (savedInstanceState == null) updater.checkSoon()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -117,6 +122,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        updater.onResume()
     }
 
     override fun onPause() {

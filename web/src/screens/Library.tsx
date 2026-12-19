@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { api, type LibraryEntry } from '../api';
+import { ProgressLine } from '../course/AiPlan';
 import { UploadDialog } from '../course/UploadDialog';
 import { fmtDuration, fmtRelativeDay, generationLabel, nextSection } from '../format';
 import { learnHref, pieceHref, playHref } from '../router';
@@ -11,7 +12,7 @@ export function LibraryScreen() {
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const generating = !!data?.pieces.some((p) => generationLabel(p.generation).busy);
-  usePoll(reload, 4000, generating);
+  usePoll(reload, 2000, generating); // quicker while a course is being written, so its progress moves
 
   // choosing files opens the dialog that asks how to write the course
   function upload(files: FileList | null) {
@@ -108,6 +109,11 @@ function PieceCard({ entry }: { entry: LibraryEntry }) {
           {done} of {sections.length} sections mastered · {counts.learning} learning · {counts.locked} not started
         </span>
       </a>
+      {gen.busy && (
+        <a className="pc-progress plain-link" href={pieceHref(piece.id, 'plan')} title="See the AI plan's progress">
+          <ProgressLine g={generation} />
+        </a>
+      )}
       {generation.status === 'failed' && generation.error && <p className="error-text" style={{ margin: '12px 0 0' }}>{generation.error}</p>}
     </article>
   );

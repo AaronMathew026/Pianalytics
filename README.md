@@ -52,7 +52,8 @@ The apps are on the [Releases page](https://github.com/AaronMathew026/Pianalytic
 |---|---|---|
 | **File** | `Pianalytics-<version>-windows-x64-setup.exe` (or the portable zip) | `Pianalytics-<version>-android.apk` |
 | **Install** | Run it. It installs for your user (no administrator rights) and adds a Start menu entry. | Open it on the device and allow installs from that app when Android asks. |
-| **First run** | The installer is not code-signed, so SmartScreen asks first: **More info**, then **Run anyway**. | Needs no permissions and works offline. |
+| **First run** | The installer is not code-signed, so SmartScreen asks first: **More info**, then **Run anyway**. | Works offline. The only network use is the update check. |
+| **Updates** | Automatic: a new version downloads in the background and installs when you close the app (or **Restart to update**). | The app downloads a new version when it opens and asks you to install it. |
 | **Piano** | USB MIDI | USB MIDI through an OTG cable |
 | **Full AI course** | Yes, if Claude Code is installed | No (Claude Code cannot run on a phone): courses use the quick guide |
 | **Your data** | `%LOCALAPPDATA%\Pianalytics` | Kept inside the app |

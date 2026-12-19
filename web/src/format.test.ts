@@ -5,7 +5,7 @@ import { learnHref, parseRoute, pieceHref, playHref } from './router';
 
 const gen = (over: Partial<Generation>): Generation => ({
   status: 'done', generator: 'fallback', model: null, error: null, cost_usd: null, updated_at: null,
-  model_role_enabled: false, step: null, routed_model: null, routed_plan_model: null, plan: null, queued: false, claude_available: false, ...over,
+  model_role_enabled: false, step: null, routed_model: null, routed_plan_model: null, plan: null, queued: false, claude_available: false, progress: null, ...over,
 });
 const sec = (id: string, status: SectionProgress['status'], next_review: string | null = null): SectionProgress => ({
   id, first_bar: 1, last_bar: 8, title: '', difficulty: 2, status, rung: 50, clean_days: [], mastered_on: null, next_review, lapses: 0,
@@ -32,6 +32,8 @@ describe('routes', () => {
     expect(parseRoute(learnHref('p', 's2', 'notes:9-10:R'))).toEqual({ screen: 'learn', piece: 'p', section: 's2', step: 'notes:9-10:R' });
     expect(parseRoute(playHref('p', { section: 's1' }))).toEqual({ screen: 'play', piece: 'p', section: 's1' });
     expect(parseRoute(pieceHref('a/b'))).toEqual({ screen: 'piece', piece: 'a/b' });
+    expect(parseRoute(pieceHref('a/b', 'plan'))).toEqual({ screen: 'piece', piece: 'a/b', tab: 'plan' });
+    expect(parseRoute('#/piece/x?tab=nonsense')).toEqual({ screen: 'piece', piece: 'x' });
   });
 });
 

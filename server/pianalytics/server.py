@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+from . import __version__
 from .lesson import SECTION_ID, LessonPrefs, LessonState, ProgressUpdate, apply_progress, load_state, set_section_mode
 from .playws import register_play_socket
 from .settings import MODEL_NAME_PATTERN, ROLE_PURPOSE, ROLES, STRICTNESS
@@ -71,9 +72,10 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         yield
         teacher.shutdown()
 
-    app = FastAPI(title="Pianalytics", version="2.2.0", lifespan=lifespan)
+    app = FastAPI(title="Pianalytics", version=__version__, lifespan=lifespan)
     app.state.store = store
     app.state.teacher = teacher
+    app.state.updater = None  # the desktop shell sets one (pianalytics.updater); elsewhere updates are not handled here
 
     def _piece_or_404(piece_id: str):
         piece = store.piece(piece_id)
@@ -179,6 +181,12 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         return {"course": await run_in_threadpool(teacher.queue_course, piece_id, bool(body.get("force")), plan_model,
                                                   generate_model)}
 
+    @app.get("/api/pieces/{piece_id}/generation")
+    async def get_generation(piece_id: str):
+        """How the Full AI course is getting on: status, step, and the live progress of the run (cheap to poll)."""
+        _piece_or_404(piece_id)
+        return await run_in_threadpool(teacher.generation_status, piece_id)
+
     @app.get("/api/pieces/{piece_id}/course-plan")
     async def get_course_plan(piece_id: str):
         """plan.json, step 1 of a Full AI course; null for a piece with only the quick guide."""
@@ -282,6 +290,30 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
                     "recent": [{"piece": p.to_dict()} | _piece_progress(p.id) for p in recent],
                     "pieces": len(store.pieces()), "reviews_due": len(store.review_queue(d))}
         return await run_in_threadpool(build)
+
+    # -- the app: version and updates (Windows desktop; Android updates itself natively) ----------------------
+    def _update_status() -> dict:
+        u = app.state.updater
+        return u.status() if u else {"state": "unsupported", "current": __version__}
+
+    @app.get("/api/app")
+    async def app_info():
+        return {"version": __version__, "update": await run_in_threadpool(_update_status)}
+
+    @app.post("/api/app/update/check")
+    async def check_update():
+        u = app.state.updater
+        if u is None:
+            return {"update": _update_status()}
+        return {"update": await run_in_threadpool(u.check)}
+
+    @app.post("/api/app/update/install")
+    async def install_update():
+        """Restart to update: the installer runs silently and opens the app again; this window closes."""
+        u = app.state.updater
+        if u is None or not await run_in_threadpool(u.install_now):
+            raise HTTPException(409, "no update is ready to install")
+        return {"update": _update_status()}
 
     # -- settings -------------------------------------------------------------------------------------------
     def _settings_payload(s) -> dict:

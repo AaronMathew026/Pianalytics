@@ -156,20 +156,32 @@ from an empty temporary directory.
 Each step is retried once with the validation error. Both files and their status (who wrote them, model, cost,
 error) are stored in SQLite (`plans` and `guides` tables), at `GET /api/pieces/{id}/course-plan` and
 `GET /api/pieces/{id}/guide`. The course page shows which step is running and who planned and wrote the course.
-Only the structured answer, model name, cost and duration are read from the CLI's reply. The reply itself is
-never logged or stored, because it carries session metadata.
+
+**Progress.** The CLI runs with `--output-format stream-json --verbose --include-partial-messages`, so the
+answer arrives as it is written (partial JSON of the structured output). `pianalytics/progress.py` counts the
+sections in it as they appear, with their titles, and keeps a short log of each step (started, retried, failed,
+done, cost). `GET /api/pieces/{id}/generation` returns that with the status; the course page's **AI plan** tab
+polls it every 1.5 s and shows both steps, the sections being written, a progress bar and the log, then the plan
+itself. Library cards show a one-line progress bar. While the model thinks, nothing arrives, so the bar creeps on
+a time estimate; while it writes, it follows the characters written against the length expected for the
+sections. The progress is kept in memory only, for runs since the app started.
+
+Only the structured answer, model name, cost and duration are read from the CLI's events. The events themselves
+are never logged or stored, because they carry session metadata.
 
 The weekly recap can ask Claude to reword the rule-based recap (4-minute timeout). That is cached per week
 and only redone after new practice.
 
 **Cost.** Each run is billed to the signed-in Claude account. Earlier one-step guide runs on the CLI's default
 model cost between $0.09 and $1.30 each for the small pieces the test suite generates; a Full AI course is two
-runs, and a long piece costs more. The two-step pipeline has not yet been run against the real CLI (see below).
+runs, and a long piece costs more. On 2026-12-19 the two-step pipeline was run against the real CLI with
+`claude-haiku-5-5` for both steps on an 8-bar generated study: about 1 min 40 s and $0.02-$0.17 per course
+(plan 35-44 s, guide 48-68 s), both steps valid at the first attempt.
 Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models per role in Settings.
 
 ## The installable apps
 
-A version tag (`git tag v2.2.0 && git push origin v2.2.0`, matching `version` in `server/pyproject.toml`) runs
+A version tag (`git tag v2.3.0 && git push origin v2.3.0`, matching `version` in `server/pyproject.toml`) runs
 `.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
 `SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
 
@@ -179,14 +191,26 @@ it, and stops the server when that window closes. Starting it again while open j
 first run it adds a one-minute practice piece. PyInstaller (`pianalytics.spec`) bundles Python, the server
 and `web/dist` into one folder; Inno Setup (`pianalytics.iss`) makes a per-user installer of it. The workflow
 smoke-tests the built exe (`Pianalytics.exe --smoke` checks the API, the page and the play WebSocket), then
-installs it silently, checks the Start menu entry, smoke-tests the installed copy and uninstalls it.
+installs it silently, checks the Start menu entry, smoke-tests the installed copy, installs it again over
+itself with `/relaunch=1` (the update path) and checks that the app opens again, and uninstalls it.
+
+**Updates (Windows).** The installed app updates itself (`pianalytics/updater.py`). About 15 s after it opens,
+and every 6 hours, it asks GitHub for the latest release (`api.github.com/repos/.../releases/latest`). A newer
+version's `Pianalytics-<version>-windows-x64-setup.exe` is downloaded into `%LOCALAPPDATA%\Pianalytics\updates`
+and checked against the release's `SHA256SUMS.txt`; a file that does not match is deleted. The verified
+installer runs silently (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`) when the window is
+closed, or at once from the banner's **Restart to update**, which adds `/relaunch=1` so the installer opens the
+app again (`[Run]` in `pianalytics.iss`). Settings > Updates switches this off (`updates.auto`) and has
+**Check now**. The portable zip (no `unins000.exe` beside the exe) and runs from source never install anything;
+they only show that a new version is out, with a link. Copies of 2.2.0 and earlier have no updater: install
+2.3.0 by hand once.
 
 ```sh
 cd web && npm ci && npm run build && cd ..
 pip install "./server[midi]" "pyinstaller==6.*"
 python packaging/version.py --win-resource      # Windows only: the exe's version resource
 pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
-iscc /DAppVersion=2.2.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.2.0-windows-x64-setup.exe
+iscc /DAppVersion=2.3.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.3.0-windows-x64-setup.exe
 ```
 
 **Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
@@ -194,7 +218,7 @@ iscc /DAppVersion=2.2.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytic
 compiled to WebAssembly), its pydantic, Starlette and anyio packages, FastAPI, mido and python-multipart, and
 `server/pianalytics`. Every download is checked against a fixed hash. In the page, `web/shim.js` starts
 Python and answers the app's `fetch('/api/...')` calls and its `/ws/play` WebSocket by calling the FastAPI app
-directly (`pianalytics/embedded.py`); nothing listens on a port and the app needs no permissions. Pyodide has
+directly (`pianalytics/embedded.py`); nothing listens on a port. Pyodide has
 no threads, so sync endpoints run inline and the simulated pianist plays from an asyncio task. The database
 is in `/data`, kept in IndexedDB and saved after every change. USB MIDI comes from Android's MIDI service:
 `MidiBridge.kt` lists and opens devices for the page (`window.PianalyticsAndroid`) and passes every note on
@@ -204,7 +228,7 @@ and off through `MidiParser.kt`. Claude Code is off on Android.
 cd web && npm ci && npm run build && cd ..
 python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
 python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
-cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.2.0   # JDK 17, Android SDK 34
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.3.0   # JDK 17, Android SDK 34
 ```
 
 Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -219,8 +243,18 @@ the tag, with the keystore kept outside the repository, and added to the release
 ```sh
 export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
 export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-cd packaging/android && ./gradlew assembleRelease -PappVersion=2.2.0
+cd packaging/android && ./gradlew assembleRelease -PappVersion=2.3.0
 ```
+
+**Updates (Android).** `Updater.kt` checks the latest GitHub release when the app opens (at most every 6 hours).
+If it is newer and has `Pianalytics-<version>-android.apk`, the APK is downloaded into the app's cache, checked
+against `SHA256SUMS.txt` when it is listed there, and checked to be this package, a higher version code and
+signed with the same certificate as the installed app (otherwise Android could not install it over this copy).
+The app then offers **Install**; it installs through a `PackageInstaller` session, after Android's own
+confirmation (and, the first time, permission to install unknown apps). These are the app's only permissions:
+`INTERNET` for the check and `REQUEST_INSTALL_PACKAGES`. Since the release APK is signed locally and uploaded
+after the release is published, Android copies see an update only once that APK is on the release; add it to
+`SHA256SUMS.txt` as well, or the signature check alone guards it. Debug builds never check.
 
 To let the workflow sign and publish the APK itself, add those four secrets to the repository.
 
@@ -237,7 +271,8 @@ To let the workflow sign and publish the APK itself, add those four secrets to t
 | Note-by-note listening on a real piano (`listen` over USB MIDI) | **Not tested on hardware.** Tested with a fake MIDI port (`tests/test_live.py`). |
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
-| Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners, in pytest and in the browser (an injected stand-in that returns valid answers); **it has not been run against the real CLI**, so the quality of real plans and whether real guides keep to them is unverified. |
+| Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners in pytest, and was run twice against the real CLI on 2026-12-19 with `claude-haiku-5-5` for both steps on an 8-bar generated study: both runs produced a valid plan and a guide that kept to it at the first attempt, and the second run was watched in the browser (the AI plan tab's live sections, progress, log and plan; the Library card's progress). Longer pieces, other models and the retry path have not been run for real. |
+| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.0 updating itself to a later release) has not happened yet, since no later release exists. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
 | Browsers other than Edge and headless Chromium | Not tried. |
 | Windows app (PyInstaller build, installer) | The same spec was built with PyInstaller on Linux and the frozen app passed `--smoke` and the full browser drive (lessons, play bars, a paused take). The Windows build, the installer, a silent install, the installed app's smoke test and the uninstall run on the GitHub Windows runner in the release workflow. **Not run on a person's Windows PC**, and the app-mode window (Edge `--app`) was not seen on screen. |

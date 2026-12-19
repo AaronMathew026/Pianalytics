@@ -37,7 +37,8 @@ def test_run_claude_reads_only_what_it_needs():
                                      "duration_ms": 900, "credential_expires_at": SECRETISH, "session_id": "abc"}))
     reply = run_claude("prompt", {"type": "object"}, 30, binary="claude", runner=runner)
     assert reply == ClaudeReply({"n": 7}, "{}", "claude-x", 0.1, 900)
-    assert seen["args"][:7] == ["claude", "-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]
+    assert seen["args"][:9] == ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                                "--tools", "", "--no-session-persistence"]
     assert "--json-schema" in seen["args"] and "--model" not in seen["args"] and seen["kw"]["input"] == "prompt"
     assert SECRETISH not in repr(reply)
     run_claude("p", None, 30, model="claude-sonnet-5-5", binary="claude", runner=runner)
@@ -46,8 +47,9 @@ def test_run_claude_reads_only_what_it_needs():
 
 @pytest.mark.parametrize("proc, message", [
     (fake_proc("", 1), "exited with code 1"),
-    (fake_proc("not json " + SECRETISH), "did not return JSON"),
-    (fake_proc(json.dumps({"subtype": "error_max_turns", "is_error": True, "credential_expires_at": SECRETISH})), "error_max_turns"),
+    (fake_proc("not json " + SECRETISH), "did not return a result"),
+    (fake_proc(json.dumps({"type": "result", "subtype": "error_max_turns", "is_error": True, "credential_expires_at": SECRETISH})), "error_max_turns"),
+    (fake_proc(json.dumps({"type": "system", "subtype": "init", "session_id": SECRETISH})), "did not return a result"),
 ])
 def test_run_claude_errors_do_not_leak_output(proc, message):
     with pytest.raises(ClaudeError, match=message) as exc:
@@ -62,6 +64,69 @@ def test_run_claude_timeout_and_missing_binary():
         run_claude("p", None, 1, binary="claude", runner=slow)
     with pytest.raises(ClaudeError, match="not available"):
         run_claude("p", None, 1)  # PIANALYTICS_CLAUDE=0 in tests
+
+
+def test_run_claude_streams_the_answer():
+    events = [{"type": "system", "subtype": "init", "session_id": SECRETISH},
+              {"type": "stream_event", "event": {"type": "message_start"}},
+              {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hm"}}},
+              {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": '{"n": '}}},
+              {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "7}"}}},
+              {"type": "result", "subtype": "success", "is_error": False, "structured_output": {"n": 7}, "modelUsage": {"m": {}}}]
+    heard = []
+    reply = run_claude("p", {"type": "object"}, 30, binary="claude", on_event=lambda k, t: heard.append((k, t)),
+                       runner=lambda *a, **k: fake_proc("\n".join(json.dumps(e) for e in events)))
+    assert reply.structured == {"n": 7}
+    assert heard == [("start", ""), ("thinking", ""), ("text", '{"n": '), ("text", "7}"), ("result", "")]
+    assert SECRETISH not in repr(heard)
+
+
+def test_run_claude_real_process_streaming(tmp_path):
+    """The Popen path, with a stand-in CLI (a Python script) that prints the stream line by line."""
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text("""import json, sys
+sys.stdin.read()
+for piece in ['{"sections": [{"id": "s1", "title": "Open', 'ing"}, {"id": "s2"', ', "title": "Close"}]}']:
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": piece}}}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "structured_output": {"ok": True}, "modelUsage": {"m": {}}}))
+""", encoding="utf-8")
+    import sys
+    from pianalytics import claude_worker
+    from pianalytics.progress import StepProgress
+    step = StepProgress("plan", 2, "m")
+    real = claude_worker._popen_lines
+    def popen(args, prompt, timeout, cwd, on_event):  # run the script with this Python instead of the binary
+        return real([sys.executable, str(fake)] + args[1:], prompt, timeout, cwd, on_event)
+    claude_worker._popen_lines = popen
+    try:
+        reply = run_claude("x" * 200_000, {"type": "object"}, 30, binary="claude", on_event=step.feed)
+    finally:
+        claude_worker._popen_lines = real
+    assert reply.structured == {"ok": True}
+    assert [(s["id"], s["label"]) for s in step.snapshot()["sections"]] == [("s1", "Opening"), ("s2", "Close")]
+    assert step.phase == "checking"
+
+
+def test_step_progress_counts_sections_from_partial_json():
+    from pianalytics.progress import CourseProgress, StepProgress
+    step = StepProgress("generate", 3, "haiku")
+    assert step.fraction() == 0
+    text = json.dumps({"sections": [{"id": "s1", "summary": 'The "opening" phrase'}, {"id": "s2", "summary": "Runs"}]})
+    for i in range(0, len(text), 3):  # keys split across pieces
+        step.feed("text", text[i:i + 3])
+    snap = step.snapshot()
+    assert [(s["id"], s["label"]) for s in snap["sections"]] == [("s1", 'The "opening" phrase'), ("s2", "Runs")]
+    assert 0.3 < snap["fraction"] < 0.95 and snap["phase"] == "writing"
+    run = CourseProgress()
+    run.begin("plan", 2, None)
+    run.end_step("plan", "done", sections=2)
+    run.begin("generate", 2, None)
+    run.feed("text", '{"sections": [{"id": "s1"')
+    s = run.snapshot()
+    assert s["current"]["step"] == "generate" and 0.35 < s["fraction"] < 1 and s["steps"]["plan"]["status"] == "done"
+    run.end_step("generate", "done")
+    run.finish("done")
+    assert run.snapshot()["fraction"] == 1.0 and run.snapshot()["current"] is None
 
 
 def test_prompt_and_schema():
@@ -103,11 +168,17 @@ class Recorder:
     def __init__(self, *replies):
         self.replies, self.calls = list(replies), []
 
-    def __call__(self, prompt, schema, timeout, model=None):
+    def __call__(self, prompt, schema, timeout, model=None, on_event=None):
         self.calls.append({"prompt": prompt, "model": model, "step": "plan" if "overview" in (schema or {}).get("properties", {}) else "generate"})
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r
+        if on_event is not None:  # stream the answer in small pieces, as the CLI does
+            on_event("start", "")
+            text = json.dumps(r.structured or {})
+            for i in range(0, len(text), 7):
+                on_event("text", text[i:i + 7])
+            on_event("result", "")
         return r
 
 
@@ -210,6 +281,13 @@ def test_full_course_plans_then_generates_with_a_model_for_each_step(setup, monk
     assert st["claude_available"] is True and (st["status"], st["generator"]) == ("done", "model")
     assert st["plan"] | {"updated_at": None} == {"status": "done", "generator": "model", "model": "claude-opus-5-5", "error": None,
                                                  "cost_usd": 0.4, "updated_at": None}
+    prog = st["progress"]  # what the AI plan tab shows: both steps, the sections as they were written, the log
+    assert prog["state"] == "done" and prog["fraction"] == 1.0 and prog["current"] is None
+    assert prog["steps"]["plan"] | {"elapsed_s": None} == {"status": "done", "model": "claude-opus-5-5", "elapsed_s": None,
+                                                           "cost_usd": 0.4, "sections": len(plan["sections"]), "attempts": 1}
+    assert prog["steps"]["generate"]["status"] == "done" and prog["steps"]["generate"]["sections"] == len(out["sections"])
+    texts = [e["text"] for e in prog["log"]]
+    assert texts[0].startswith("Queued") and any(x.startswith("Step 1 done") for x in texts) and texts[-1].startswith("Step 2 done")
 
 
 def test_a_failed_plan_falls_back_to_the_rule_based_plan_and_still_generates(setup, monkeypatch):

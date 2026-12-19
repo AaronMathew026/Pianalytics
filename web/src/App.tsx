@@ -5,6 +5,7 @@ import { HomeScreen } from './screens/Home';
 import { LessonScreen } from './screens/Lesson';
 import { LibraryScreen } from './screens/Library';
 import { PieceScreen } from './screens/Piece';
+import { UpdateBanner } from './UpdateBanner';
 import { PlayScreen } from './screens/Play';
 import { RecapScreen } from './screens/Recap';
 import { SettingsScreen } from './screens/Settings';
@@ -54,10 +55,11 @@ export function App() {
           </span>
         )}
       </header>
+      <UpdateBanner />
       <main>
         {route.screen === 'home' && <HomeScreen />}
         {route.screen === 'library' && <LibraryScreen />}
-        {route.screen === 'piece' && <PieceScreen key={route.piece} piece={route.piece} />}
+        {route.screen === 'piece' && <PieceScreen key={route.piece} piece={route.piece} tab={route.tab} />}
         {route.screen === 'learn' && <LessonScreen key={`${route.piece ?? ''}:${route.section ?? ''}`} piece={route.piece} section={route.section} step={route.step} />}
         {route.screen === 'play' && <PlayScreen key={route.piece} piece={route.piece} take={route.take} section={route.section} />}
         {route.screen === 'recap' && <RecapScreen />}

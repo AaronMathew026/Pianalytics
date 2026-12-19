@@ -96,11 +96,20 @@ jobs:
           $p = Start-Process -FilePath $app -ArgumentList '--smoke' -Wait -PassThru
           Get-Content (Join-Path $env:PIANALYTICS_DATA 'desktop.log')
           if ($p.ExitCode -ne 0) { throw "the installed app failed its smoke test ($($p.ExitCode))" }
+          # the update path ("Restart to update"): a silent install over the installed app with /relaunch=1 opens it again
+          $up = Start-Process -FilePath "dist\Pianalytics-$v-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/relaunch=1' -Wait -PassThru
+          if ($up.ExitCode -ne 0) { throw "the update install failed ($($up.ExitCode))" }
+          $reopened = $false
+          for ($i = 0; $i -lt 30 -and -not $reopened; $i++) { Start-Sleep -Seconds 1; $reopened = [bool](Get-Process Pianalytics -ErrorAction SilentlyContinue) }
+          if (-not $reopened) { throw 'the app did not open again after the update install' }
+          Get-Process Pianalytics -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
           Start-Process -FilePath (Join-Path $env:LOCALAPPDATA 'Programs\Pianalytics\unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           # the uninstaller hands over to a copy of itself, so wait for the files to go
           for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep -Seconds 1 }
           if (Test-Path $app) { throw 'uninstall left the app behind' }
-          Write-Host "installed, started and uninstalled $v"
+          Write-Host "installed, started, updated in place and uninstalled $v"
       - uses: actions/upload-artifact@v7
         with:
           name: windows

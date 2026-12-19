@@ -8,6 +8,9 @@ stops the server. Starting the app again while it is open just opens another win
     Pianalytics.exe --browser    open it in the default browser instead (stop it from the tray-less console)
     Pianalytics.exe --smoke      start, check that the API and the page answer, stop (used by the build)
 
+The installed app keeps itself up to date (:mod:`pianalytics.updater`): it downloads a newer release in the
+background and installs it when the window is closed, or at once from the app's "Restart to update".
+
 Data lives in %LOCALAPPDATA%\\Pianalytics on Windows (~/Library/Application Support/Pianalytics on macOS,
 $XDG_DATA_HOME/pianalytics on Linux); PIANALYTICS_DATA overrides it. A log is kept there in desktop.log.
 """
@@ -132,12 +135,23 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
+    from . import __version__
     from .server import create_app
+    from .updater import Updater
 
     first_run(data)
     port = args.port or free_port()
     url = f"http://127.0.0.1:{port}/"
-    server = uvicorn.Server(uvicorn.Config(create_app(data), host="127.0.0.1", port=port, log_level="warning",
+    app = create_app(data)
+
+    def updates_on() -> bool:
+        try:
+            return app.state.store.settings().updates.auto
+        except Exception:  # never let a settings problem stop the app
+            return True
+
+    updater = app.state.updater = Updater(data, __version__, exe_dir=Path(sys.executable).parent, auto=updates_on)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
                                            ws="websockets-sansio", http="h11", loop="asyncio", lifespan="on"))
     thread = threading.Thread(target=server.run, name="pianalytics-server", daemon=True)
     thread.start()
@@ -164,20 +178,33 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     state.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+    window: subprocess.Popen | None = None
+
+    def close_for_update() -> None:  # "Restart to update": the installer is running; close the window and stop
+        server.should_exit = True
+        if window is not None and window.poll() is None:
+            window.terminate()
+
+    updater.on_exit_request = close_for_update
+    updater.start_background()
     try:
         cmd = None if args.browser else browser_command(url, data / "window")
         if cmd:
-            subprocess.run(cmd, check=False)  # returns when the window is closed
+            window = subprocess.Popen(cmd)
+            window.wait()  # returns when the window is closed
         else:
             webbrowser.open(url)
             thread.join()  # until the process is ended
     finally:
+        updater.stop()
         server.should_exit = True
         thread.join(10)
         try:
             state.unlink()
         except OSError:
             pass
+        if updater.state != "installing" and updater.install_on_exit():  # a waiting update, installed silently
+            print(f"installing update {updater.latest} on exit", flush=True)
     return 0
 
 

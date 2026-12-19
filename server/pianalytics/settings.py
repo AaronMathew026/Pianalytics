@@ -1,4 +1,4 @@
-"""User settings: model routing per role, audio, MIDI device, theme and strictness.
+"""User settings: model routing per role, audio, MIDI device, updates, theme and strictness.
 
 Stored by :class:`pianalytics.store.Store` (one JSON value per section). Every model role starts **off**:
 a fresh install never spends money on model runs until the user switches a role on in Settings, and the
@@ -51,6 +51,10 @@ class MidiSettings(_Strict):
     default_source: Literal["virtual", "simulator", "midi"] = "virtual"
 
 
+class UpdateSettings(_Strict):
+    auto: bool = Field(True, description="Download new versions in the background and install them when the app closes (Windows).")
+
+
 StrictnessPreset = Literal["gentle", "standard", "strict"]
 
 # good / outer timing windows (ms) and the mastery gate. "standard" is the design note's numbers.
@@ -65,6 +69,7 @@ class Settings(_Strict):
     routing: ModelRouting = ModelRouting()
     audio: AudioSettings = AudioSettings()
     midi: MidiSettings = MidiSettings()
+    updates: UpdateSettings = UpdateSettings()
     theme: Literal["dark", "light"] = "dark"
     strictness: StrictnessPreset = "standard"
 

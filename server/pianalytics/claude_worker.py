@@ -7,11 +7,14 @@ timeout, invalid output) leaves the fallback in place, so nothing ever waits on 
 
 The invocation, run from a temporary directory with no tools and no saved session::
 
-    claude -p --output-format json --json-schema '<schema>' --tools "" --no-session-persistence  < prompt
+    claude -p --output-format stream-json --verbose --include-partial-messages --json-schema '<schema>' \
+        --tools "" --no-session-persistence  < prompt
 
-``--json-schema`` makes Claude return the object in ``structured_output``. Only that field, the model name,
-the cost and the duration are read from the reply; the raw reply (which carries session metadata) is never
-logged or stored. Which roles run, and with which model (passed as --model), is set per role in Settings; all start off.
+``--json-schema`` makes Claude return the object in ``structured_output`` of the final ``result`` event. The
+stream also carries the object as it is written (partial JSON of the StructuredOutput tool call); those pieces
+go to ``on_event`` so the app can show how far the run has got (:mod:`pianalytics.progress`). From the result
+only that field, the model name, the cost and the duration are read; the raw events (which carry session
+metadata) are never logged or stored. Which roles run, and with which model (passed as --model), is set per role in Settings; all start off.
 PIANALYTICS_CLAUDE=0 switches the integration off whatever the settings say, and PIANALYTICS_CLAUDE_BIN points
 at a specific binary.
 Cost: each run is billed to the logged-in Claude account; observed $0.09-$1.30 per guide for tiny test pieces
@@ -25,6 +28,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from .analysis import BarFeatures
@@ -58,31 +63,105 @@ def claude_binary() -> str | None:
     return os.environ.get("PIANALYTICS_CLAUDE_BIN") or shutil.which("claude")
 
 
+# on_event(kind, text): kind is "start" (the model began answering), "thinking", "text" (a piece of the answer:
+# partial JSON of the structured output, or plain text) or "result" (the run finished; text is empty)
+EventHandler = Callable[[str, str], None]
+
+
+def _stream_events(lines: Iterable[str], on_event: EventHandler | None) -> dict | None:
+    """Pass the answer's pieces to ``on_event``; return the final result event (None if there was none)."""
+    result = None
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = e.get("type")
+        if kind == "result":
+            result = e
+            if on_event:
+                on_event("result", "")
+        elif kind == "stream_event" and on_event:
+            ev = e.get("event") or {}
+            if ev.get("type") == "message_start":
+                on_event("start", "")
+            elif ev.get("type") == "content_block_delta":
+                d = ev.get("delta") or {}
+                if d.get("type") == "input_json_delta":
+                    on_event("text", d.get("partial_json") or "")
+                elif d.get("type") == "text_delta":
+                    on_event("text", d.get("text") or "")
+                elif d.get("type") in ("thinking_delta", "signature_delta"):
+                    on_event("thinking", "")
+    return result
+
+
+def _popen_lines(args: list[str], prompt: str, timeout: float, cwd: str, on_event: EventHandler | None):
+    """Run the CLI, reading its events as they come; returns (result event, exit code). Kills it at the timeout."""
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
+                            text=True, encoding="utf-8", errors="replace", bufsize=1)
+    timed_out = threading.Event()
+
+    def kill():
+        timed_out.set()
+        proc.kill()
+
+    def feed():  # in its own thread, so a long prompt never blocks reading the events
+        try:
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, kill)
+    timer.daemon = True
+    timer.start()
+    threading.Thread(target=feed, daemon=True).start()
+    try:
+        result = _stream_events(proc.stdout, on_event)
+        proc.wait()
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+    if timed_out.is_set():
+        raise ClaudeError(f"claude timed out after {timeout:.0f} s")
+    return result, proc.returncode
+
+
 def run_claude(prompt: str, schema: dict | None, timeout: float, model: str | None = None, binary: str | None = None,
-               runner=subprocess.run) -> ClaudeReply:
+               runner=None, on_event: EventHandler | None = None) -> ClaudeReply:
     """Blocking: call from a worker thread. ``model`` is the one routed to the role in Settings (None: the CLI's
-    default). ``runner`` is injectable for tests."""
+    default). ``on_event`` hears the answer as it is written. ``runner`` (tests) stands in for
+    ``subprocess.run`` and returns the whole stream at once."""
     binary = binary or claude_binary()
     if not binary:
         raise ClaudeError("Claude Code is not available (claude not on PATH, or PIANALYTICS_CLAUDE=0)")
-    args = [binary, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]
+    args = [binary, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "",
+            "--no-session-persistence"]
     if model:
         args += ["--model", model]
     if schema is not None:
         args += ["--json-schema", json.dumps(schema, separators=(",", ":"))]
     with tempfile.TemporaryDirectory(prefix="pianalytics-claude-") as cwd:
         try:
-            proc = runner(args, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=cwd)
+            if runner is None:
+                reply, code = _popen_lines(args, prompt, timeout, cwd, on_event)
+            else:
+                proc = runner(args, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=cwd)
+                reply, code = _stream_events((proc.stdout or "").splitlines(), on_event), proc.returncode
         except subprocess.TimeoutExpired:
             raise ClaudeError(f"claude timed out after {timeout:.0f} s") from None
         except OSError as exc:
             raise ClaudeError(f"could not start claude: {exc.strerror or exc}") from None
-    if proc.returncode != 0:
-        raise ClaudeError(f"claude exited with code {proc.returncode}")
-    try:
-        reply = json.loads(proc.stdout)
-    except (json.JSONDecodeError, TypeError):
-        raise ClaudeError("claude did not return JSON") from None
+    if code != 0 and reply is None:
+        raise ClaudeError(f"claude exited with code {code}")
+    if reply is None:
+        raise ClaudeError("claude did not return a result")
     if reply.get("is_error") or reply.get("subtype") != "success":
         raise ClaudeError(f"claude reported {reply.get('subtype') or 'an error'}")
     models = list((reply.get("modelUsage") or {}).keys())

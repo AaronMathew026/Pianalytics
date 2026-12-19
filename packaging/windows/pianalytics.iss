@@ -2,6 +2,8 @@
 ;   iscc /DAppVersion=2.2.0 packaging\windows\pianalytics.iss   (after PyInstaller has made dist\Pianalytics)
 ; Installs for the current user only (no administrator rights needed), into %LOCALAPPDATA%\Programs.
 ; Your pieces and progress live in %LOCALAPPDATA%\Pianalytics and are kept when the app is uninstalled.
+; The app updates itself by running a newer copy of this installer with /VERYSILENT (server/pianalytics/updater.py);
+; with /relaunch=1 too ("Restart to update") the app is opened again when the install is done.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -29,6 +31,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+RestartApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -43,3 +46,10 @@ Name: "{userdesktop}\Pianalytics"; Filename: "{app}\Pianalytics.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\Pianalytics.exe"; Description: "{cm:LaunchProgram,Pianalytics}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Pianalytics.exe"; Flags: nowait; Check: RelaunchAfterUpdate
+
+[Code]
+function RelaunchAfterUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

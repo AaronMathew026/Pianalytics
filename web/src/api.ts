@@ -69,6 +69,73 @@ export interface Generation {
   plan: { status: GenStatus; generator: 'model' | 'fallback' | null; model: string | null; error: string | null; cost_usd: number | null; updated_at: string | null } | null;
   queued: boolean;
   claude_available: boolean;
+  /** the latest Full AI course run since the app started: null if there was none */
+  progress: CourseProgress | null;
+}
+export type StepId = 'plan' | 'generate';
+/** One model run as it streams: what it is doing and the sections written so far. */
+export interface StepRun {
+  step: StepId;
+  attempt: number;
+  model: string | null;
+  phase: 'waiting' | 'thinking' | 'writing' | 'checking';
+  started_at: string;
+  elapsed_s: number;
+  chars: number;
+  sections_expected: number;
+  sections: { id: string; label: string | null }[];
+  fraction: number;
+}
+export interface StepSummary {
+  status: 'running' | 'done' | 'fallback' | 'failed';
+  model: string | null;
+  elapsed_s: number | null;
+  cost_usd: number | null;
+  sections: number | null;
+  attempts: number;
+}
+export interface CourseProgress {
+  state: 'queued' | 'running' | 'done' | 'failed';
+  started_at: string;
+  finished_at: string | null;
+  elapsed_s: number;
+  /** 0..1 over both steps */
+  fraction: number;
+  current: StepRun | null;
+  steps: Partial<Record<StepId, StepSummary>>;
+  log: { at: string; text: string; tone: 'info' | 'good' | 'warn' | 'bad' }[];
+}
+/** plan.json: step 1 of a Full AI course. */
+export interface CoursePlanJson {
+  generator: { kind: 'claude' | 'fallback'; model: string | null; created_at: string; notes: string | null };
+  overview: string;
+  sections: {
+    id: string;
+    first_bar: number;
+    last_bar: number;
+    title: string;
+    rationale: string;
+    difficulty: number;
+    focus: string[];
+    drill_outlines: string[];
+    chunks: { first_bar: number; last_bar: number; focus: string }[];
+    tempo_ladder: number[];
+  }[];
+}
+/** The Windows app's updater (server/pianalytics/updater.py); 'unsupported' elsewhere (Android updates natively). */
+export interface UpdateStatus {
+  state: 'unsupported' | 'idle' | 'checking' | 'up_to_date' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
+  current: string;
+  latest?: string | null;
+  error?: string | null;
+  can_install?: boolean;
+  auto?: boolean;
+  checked_at?: number | null;
+  release_page?: string;
+}
+export interface AppInfo {
+  version: string;
+  update: UpdateStatus;
 }
 export interface LibraryEntry {
   piece: Piece;
@@ -94,6 +161,7 @@ export interface Settings {
   routing: Record<Role, RoleRouting>;
   audio: { volume: number; reverb: number; play_target: boolean; play_input: boolean };
   midi: { input_port: string | null; default_source: 'virtual' | 'simulator' | 'midi' };
+  updates: { auto: boolean };
   theme: 'dark' | 'light';
   strictness: 'gentle' | 'standard' | 'strict';
 }
@@ -277,6 +345,9 @@ export const api = {
     return request<UploadResult>(`/api/pieces${q.size ? `?${q}` : ''}`, { method: 'POST', body: form });
   },
   claude: () => request<ClaudeInfo>('/api/claude'),
+  app: () => request<AppInfo>('/api/app'),
+  checkUpdate: () => request<{ update: UpdateStatus }>('/api/app/update/check', { method: 'POST' }),
+  installUpdate: () => request<{ update: UpdateStatus }>('/api/app/update/install', { method: 'POST' }),
   lesson: (id: string) => request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson`),
   saveSectionMode: (id: string, sectionId: string, mode: LessonPrefs) =>
     request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/sections/${encodeURIComponent(sectionId)}/mode`, {
@@ -297,6 +368,9 @@ export const api = {
   deletePiece: (id: string) => request<{ deleted: string }>(`/api/pieces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   score: (id: string) => request<ScoreJson>(`/api/pieces/${encodeURIComponent(id)}/score`),
   guide: (id: string) => request<{ guide: GuideJson; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/guide`),
+  /** The Full AI course's status and live progress: cheap, polled while a course is written. */
+  generation: (id: string) => request<Generation>(`/api/pieces/${encodeURIComponent(id)}/generation`),
+  coursePlan: (id: string) => request<{ plan: CoursePlanJson | null }>(`/api/pieces/${encodeURIComponent(id)}/course-plan`),
   takes: (id: string) => request<{ takes: TakeSummaryRow[] }>(`/api/pieces/${encodeURIComponent(id)}/takes`),
   take: (id: string, takeId: string) => request<TakeRecord>(`/api/pieces/${encodeURIComponent(id)}/takes/${encodeURIComponent(takeId)}`),
   /** Build (or rebuild) the Full AI course: Plan then Generate; runs whenever the CLI is available. */

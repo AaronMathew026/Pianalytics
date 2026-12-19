@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, ApiError, type MidiPorts, type Role, type Settings, type SettingsPayload } from '../api';
+import { api, ApiError, type AppInfo, type MidiPorts, type Role, type Settings, type SettingsPayload } from '../api';
+import { IN_APP } from '../platform';
+import { UpdateStatusLine } from '../UpdateBanner';
 import { BackButton, LoadError, Segmented, Switch, toast, useLoad } from '../ui';
 
 const ROLE_LABEL: Record<Role, string> = { planner: 'Planner', generator: 'Generator', coach: 'Coach', recap: 'Recap' };
@@ -150,6 +152,8 @@ export function SettingsScreen({ onSaved }: { onSaved: (s: Settings) => void }) 
 
           <MidiPanel draft={draft} set={set} error={errors['midi.input_port']} />
 
+          <UpdatesPanel draft={draft} set={set} />
+
           <section className="panel" aria-labelledby="theme-h">
             <h2 id="theme-h">Appearance</h2>
             <Segmented
@@ -181,6 +185,59 @@ export function SettingsScreen({ onSaved }: { onSaved: (s: Settings) => void }) 
         </div>
       </div>
     </div>
+  );
+}
+
+function UpdatesPanel({ draft, set }: { draft: Settings; set: (fn: (s: Settings) => void) => void }) {
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => void api.app().then(setInfo, () => undefined), []);
+  async function check() {
+    setChecking(true);
+    try {
+      const r = await api.checkUpdate();
+      setInfo((i) => (i ? { ...i, update: r.update } : i));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'could not check', true);
+    } finally {
+      setChecking(false);
+    }
+  }
+  const u = info?.update;
+  const desktop = !!u && u.state !== 'unsupported';
+  return (
+    <section className="panel" aria-labelledby="updates-h">
+      <div className="panel-head">
+        <h2 id="updates-h">Updates</h2>
+        {info && <span className="badge">Version {info.version}</span>}
+      </div>
+      <div className="grid" style={{ gap: 14 }}>
+        {IN_APP ? (
+          <p className="small muted" style={{ margin: 0 }}>
+            The app checks for a new version each time it opens, downloads it and asks you to install it. Android shows its own confirmation before
+            installing.
+          </p>
+        ) : desktop ? (
+          <>
+            <Switch
+              checked={draft.updates.auto}
+              onChange={(v) => set((s) => void (s.updates.auto = v))}
+              label="Update automatically: download new versions and install them when the app closes"
+            />
+            <UpdateStatusLine u={u} />
+            <div>
+              <button className="btn small" onClick={check} disabled={checking || u.state === 'checking' || u.state === 'downloading'}>
+                {checking ? 'Checking…' : 'Check now'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="small muted" style={{ margin: 0 }}>
+            Running from source: update with <code>git pull</code>. The Windows app updates itself.
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 

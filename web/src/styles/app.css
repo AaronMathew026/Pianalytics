@@ -1629,3 +1629,274 @@ select.input.small {
     min-height: 280px;
   }
 }
+
+/* course page tabs: the guide being learnt, and the AI plan with its progress */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 24px;
+  border-bottom: 1px solid var(--hairline);
+}
+.tabs [role='tab'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 10px 16px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.tabs [role='tab']:hover {
+  color: var(--text);
+}
+.tabs [role='tab'].on {
+  color: var(--text);
+  border-bottom-color: var(--brass);
+}
+.tabs [role='tab']:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+  border-radius: var(--radius-small);
+}
+.tab-badge {
+  height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* progress bars */
+.progress-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  overflow: hidden;
+  margin: 10px 0 6px;
+}
+.progress-track.small {
+  height: 4px;
+  margin: 8px 0 4px;
+}
+.progress-track.big {
+  height: 10px;
+  border-radius: 5px;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--brass) 70%, transparent), var(--brass));
+  box-shadow: 0 0 10px var(--brass-glow);
+  transition: width 0.8s ease;
+}
+.ai-line {
+  min-width: 0;
+}
+.ai-line .small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-progress {
+  display: block;
+  margin-top: 12px;
+}
+
+/* the AI plan tab */
+.ai-tab {
+  margin-top: 20px;
+}
+.ai-card {
+  padding: 18px 20px;
+}
+.ai-card.busy {
+  border-color: color-mix(in srgb, var(--brass) 45%, var(--hairline));
+}
+.ai-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-card-head h2 {
+  margin: 0;
+}
+.ai-steps {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 0;
+  display: grid;
+  gap: 14px;
+}
+.ai-step {
+  display: flex;
+  gap: 14px;
+}
+.ai-step-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ai-step.running .ai-step-mark {
+  color: var(--brass);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+.ai-step.done .ai-step-mark {
+  background: var(--sage-soft);
+  color: var(--sage);
+}
+.ai-step.fallback .ai-step-mark {
+  background: var(--brass-soft);
+  color: var(--brass);
+}
+.ai-step.failed .ai-step-mark {
+  background: var(--coral-soft);
+  color: var(--coral);
+}
+.ai-step-body {
+  flex: 1;
+  min-width: 0;
+}
+.ai-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.ai-sections {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0;
+  display: grid;
+  gap: 4px;
+}
+.ai-sections li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.ai-sections li.live {
+  color: var(--brass);
+}
+.ai-sec-id {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ai-log {
+  margin-top: 16px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+}
+.ai-log summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.ai-log ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.ai-log li.good {
+  color: var(--sage);
+}
+.ai-log li.warn {
+  color: var(--brass);
+}
+.ai-log li.bad {
+  color: var(--coral);
+}
+.ai-log time {
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+.ai-plan {
+  margin-top: 28px;
+}
+.ai-overview {
+  font-size: 15px;
+  line-height: 1.55;
+  margin: 0 0 16px;
+}
+.plan-sections {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+.plan-section {
+  padding: 14px 18px;
+}
+.plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.plan-section p {
+  margin: 8px 0;
+}
+.plan-focus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.plan-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px 24px;
+  margin-top: 10px;
+}
+.plan-cols ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.plan-cols li + li {
+  margin-top: 3px;
+}
+
+/* the Windows app's update notice, under the top bar */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--brass-soft);
+  font-size: 14px;
+}
+.update-banner > span:nth-child(2) {
+  flex: 1;
+  min-width: 200px;
+}
+.update-banner .dot {
+  color: var(--brass);
+  flex: none;
+}

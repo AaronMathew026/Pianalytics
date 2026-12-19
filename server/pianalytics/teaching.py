@@ -28,6 +28,7 @@ from .guide import Guide, GuideError, validate_guide
 from .lesson import SectionLesson, load_state
 from .mastery import LADDER, SectionState, Thresholds, apply_run, check_run, initial_states, mark_known, unlock_next
 from .planner import plan_session
+from .progress import CourseProgress
 from .recap import weekly_recap
 from .store import Store
 from .takes import Passage
@@ -37,6 +38,15 @@ log = logging.getLogger("pianalytics.teaching")
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _first_line(text: str, limit: int = 160) -> str:
+    line = (text or "").strip().splitlines()[0] if (text or "").strip() else "invalid"
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def _cost_text(cost: float | None) -> str:
+    return f" (${cost:.3f})" if cost is not None else ""
 
 
 class Teacher:
@@ -51,6 +61,7 @@ class Teacher:
         self._queued: set[str] = set()
         self._requested: dict[str, dict] = {}  # piece -> {"plan": model, "generate": model} of a queued or running course
         self._step: dict[str, str] = {}  # piece -> "plan" | "generate" while its course is being written
+        self._progress: dict[str, CourseProgress] = {}  # piece -> the latest Full AI course run (this session)
 
     # -- model routing -------------------------------------------------------------------------------------
     def _role(self, role: str):
@@ -58,10 +69,13 @@ class Teacher:
         r = getattr(self.store.settings().routing, role)
         return bool(r.enabled and claude_binary()), (r.model or None)
 
-    def _call_model(self, role: str, prompt: str, schema: dict | None, timeout: float, model: str | None = None):
+    def _call_model(self, role: str, prompt: str, schema: dict | None, timeout: float, model: str | None = None,
+                    on_event=None):
         if model is None:
             _, model = self._role(role)
-        return self._run_claude(prompt, schema, timeout, model=model)
+        if on_event is None:
+            return self._run_claude(prompt, schema, timeout, model=model)
+        return self._run_claude(prompt, schema, timeout, model=model, on_event=on_event)
 
     @staticmethod
     def claude_available() -> bool:
@@ -105,7 +119,13 @@ class Teacher:
                 "routed_model": req.get("generate", model) if queued else model,
                 "routed_plan_model": req.get("plan", planner_model) if queued else planner_model,
                 "plan": None if plan is None else {k: plan.get(k) for k in ("status", "generator", "model", "error", "cost_usd", "updated_at")},
+                "progress": self.course_progress(piece_id),
                 "claude_available": self.claude_available()}
+
+    def course_progress(self, piece_id: str) -> dict | None:
+        """The latest Full AI course run of this session: steps, live section count, log. None if there was none."""
+        run = self._progress.get(piece_id)
+        return None if run is None else run.snapshot()
 
     def course_plan(self, piece_id: str) -> dict | None:
         """The stored plan.json (step 1 of a Full AI course), or None if the piece only has the quick guide."""
@@ -134,33 +154,50 @@ class Teacher:
             self._queued.add(piece_id)
         models = {"plan": plan_model or routed_plan, "generate": generate_model or routed}
         self._requested[piece_id] = models
+        run = self._progress[piece_id] = CourseProgress()
+        run.note("Queued: Claude Code plans the course, then writes it")
         self.store.set_guide(piece_id, "pending")
         self._pool.submit(self._course_job, piece_id, force, models["plan"], models["generate"])
         return "queued"
 
-    def _plan_step(self, piece, score, feats, draft, model: str | None) -> tuple[CoursePlan | None, str | None, float | None]:
+    def _plan_step(self, piece, score, feats, draft, model: str | None,
+                   run: CourseProgress | None = None) -> tuple[CoursePlan | None, str | None, float | None]:
         """Step 1. Returns (plan, error, cost); plan is None when the model failed twice or could not run."""
         fallback = build_fallback_plan(draft)
         prompt = plan_prompt(score, feats, fallback)
+        run = run or CourseProgress()
         error = None
         try:
-            for _ in range(2):  # one retry, told what was wrong
+            for attempt in (1, 2):  # one retry, told what was wrong
+                run.begin("plan", len(fallback.sections), model, attempt)
+                run.note(f"Step 1: planning the course with {model or 'the default model'}" if attempt == 1 else
+                         "Step 1: asking Claude to fix its plan")
                 reply = self._call_model("planner", prompt if error is None else
                                          prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
-                                         plan_output_schema(), PLAN_TIMEOUT_S, model=model)
+                                         plan_output_schema(), PLAN_TIMEOUT_S, model=model, on_event=run.feed)
                 data = {"schema_version": "1.0", "piece": draft.piece.model_dump(),
                         "generator": {"kind": "claude", "model": reply.model, "created_at": _now(),
                                       "notes": "headless claude -p, planner role"},
                         **(reply.structured or {})}
                 try:
-                    return validate_plan(data, sha256=piece.sha256, bars=piece.bars), None, reply.cost_usd
+                    plan = validate_plan(data, sha256=piece.sha256, bars=piece.bars)
                 except PlanError as exc:
                     error = str(exc)[:1500]
+                    run.note(f"The plan was rejected: {_first_line(error)}", "warn")
+                    continue
+                run.end_step("plan", "done", model=reply.model, cost_usd=reply.cost_usd, sections=len(plan.sections))
+                run.note(f"Step 1 done: {len(plan.sections)} sections planned by {reply.model or 'Claude'}"
+                         + _cost_text(reply.cost_usd), "good")
+                return plan, None, reply.cost_usd
+            run.end_step("plan", "failed")
             return None, "the model's plan failed validation twice", None
         except ClaudeError as exc:
+            run.end_step("plan", "failed")
+            run.note(f"Step 1 failed: {exc}", "bad")
             return None, str(exc), None
 
     def _course_job(self, piece_id: str, force: bool, plan_model: str | None, generate_model: str | None) -> None:
+        run = self._progress.get(piece_id) or self._progress.setdefault(piece_id, CourseProgress())
         try:
             self.store.set_guide(piece_id, "running")
             piece = self.store.piece(piece_id)
@@ -174,7 +211,7 @@ class Teacher:
             plan = None
             if plan_with_model:
                 self.store.set_plan(piece_id, "running", generator="model", model=plan_model)
-                plan, error, cost = self._plan_step(piece, score, feats, draft, plan_model)
+                plan, error, cost = self._plan_step(piece, score, feats, draft, plan_model, run)
                 if plan is not None:
                     self.store.set_plan(piece_id, "done", plan=plan.model_dump(mode="json"), generator="model",
                                         model=plan.generator.model, cost_usd=cost)
@@ -183,15 +220,21 @@ class Teacher:
                 plan = build_fallback_plan(draft, notes=why or "the planner role is off; rule-based plan")
                 self.store.set_plan(piece_id, "failed" if why else "done", plan=plan.model_dump(mode="json"),
                                     generator="fallback", model=None, error=why)
+                run.end_step("plan", "fallback", sections=len(plan.sections))
+                run.note("Using the rule-based plan" + (" instead" if why else " (the planner role is off)"),
+                         "warn" if why else "info")
 
             # step 2: Generate, from the plan
             self._step[piece_id] = "generate"
             prompt = guide_prompt(score, feats, draft, plan)
             error = None
-            for _ in range(2):  # one retry, told what was wrong
+            for attempt in (1, 2):  # one retry, told what was wrong
+                run.begin("generate", len(plan.sections), generate_model, attempt)
+                run.note(f"Step 2: writing the course from the plan with {generate_model or 'the default model'}"
+                         if attempt == 1 else "Step 2: asking Claude to fix the course")
                 reply = self._call_model("generator", prompt if error is None else
                                          prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
-                                         guide_output_schema(), GUIDE_TIMEOUT_S, model=generate_model)
+                                         guide_output_schema(), GUIDE_TIMEOUT_S, model=generate_model, on_event=run.feed)
                 data = {"schema_version": "1.0", "piece": draft.piece.model_dump(),
                         "generator": {"kind": "claude", "model": reply.model, "created_at": _now(),
                                       "notes": f"headless claude -p: plan ({plan.generator.kind}), then generate"},
@@ -201,18 +244,31 @@ class Teacher:
                     check_guide_follows_plan(guide, plan)
                 except GuideError as exc:
                     error = str(exc)[:1500]
+                    run.note(f"The course was rejected: {_first_line(error)}", "warn")
                     continue
                 with self._guide_lock:
                     self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="model",
                                          model=reply.model, cost_usd=reply.cost_usd)
                     self._store_sections(piece_id, guide)
+                run.end_step("generate", "done", model=reply.model, cost_usd=reply.cost_usd, sections=len(guide.sections))
+                run.note(f"Step 2 done: the Full AI course is ready, {len(guide.sections)} sections written by "
+                         f"{reply.model or 'Claude'}" + _cost_text(reply.cost_usd), "good")
+                run.finish("done")
                 return
             self.store.set_guide(piece_id, "failed", error="the model's guide failed validation twice; keeping the quick guide")
+            run.end_step("generate", "failed")
+            run.note("Step 2 failed: the course failed its checks twice, so the quick guide stays in use", "bad")
+            run.finish("failed")
         except ClaudeError as exc:
             self.store.set_guide(piece_id, "failed", error=f"{exc}; keeping the quick guide")
+            run.end_step(self._step.get(piece_id) or "generate", "failed")
+            run.note(f"Failed: {exc}. The quick guide stays in use", "bad")
+            run.finish("failed")
         except Exception as exc:  # never let a background job take the app down
             log.exception("course job failed")
             self.store.set_guide(piece_id, "failed", error=f"{type(exc).__name__}; keeping the quick guide")
+            run.note(f"Failed: {type(exc).__name__}. The quick guide stays in use", "bad")
+            run.finish("failed")
         finally:
             with self._lock:
                 self._queued.discard(piece_id)

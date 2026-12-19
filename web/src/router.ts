@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 
+/** The course page's tabs: the guide being learnt, or the AI plan and its progress. */
+export type PieceTab = 'guide' | 'plan';
+
 // Hash routes, so the Python server serves one index.html and needs no fallback rules.
 export type Route =
   | { screen: 'home' }
   | { screen: 'library' }
-  | { screen: 'piece'; piece: string }
+  | { screen: 'piece'; piece: string; tab?: PieceTab }
   | { screen: 'learn'; piece?: string; section?: string; step?: string }
   | { screen: 'play'; piece: string; take?: string; section?: string }
   | { screen: 'recap' }
@@ -26,8 +29,11 @@ export function parseRoute(hash: string): Route {
     case 'library':
       // old links to a piece in the Library now open its course page
       return parts[1] ? { screen: 'piece', piece: parts[1] } : { screen: 'library' };
-    case 'piece':
-      return parts[1] ? { screen: 'piece', piece: parts[1] } : { screen: 'library' };
+    case 'piece': {
+      if (!parts[1]) return { screen: 'library' };
+      const tab = q.get('tab');
+      return tab === 'plan' || tab === 'guide' ? { screen: 'piece', piece: parts[1], tab } : { screen: 'piece', piece: parts[1] };
+    }
     case 'learn': {
       const r: Route = { screen: 'learn' };
       if (parts[1]) r.piece = parts[1];
@@ -52,7 +58,7 @@ export function parseRoute(hash: string): Route {
 }
 
 const enc = encodeURIComponent;
-export const pieceHref = (piece: string) => `#/piece/${enc(piece)}`;
+export const pieceHref = (piece: string, tab?: PieceTab) => `#/piece/${enc(piece)}` + (tab ? `?tab=${tab}` : '');
 export function learnHref(piece: string, section?: string, step?: string): string {
   const q = new URLSearchParams();
   if (section) q.set('section', section);
