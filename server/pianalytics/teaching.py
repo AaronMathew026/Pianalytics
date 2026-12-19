@@ -247,8 +247,9 @@ class Teacher:
                 section = None  # spans sections: practice, but not a gated run
         except KeyError:
             section = None
+        # a gated run: the whole section, both hands, at a ladder tempo, played straight through (never paused)
         whole = (section is not None and passage.first_bar == section.first_bar and passage.last_bar == section.last_bar
-                 and passage.hands == "both" and int(passage.tempo_percent) in LADDER)
+                 and passage.hands == "both" and int(passage.tempo_percent) in LADDER and not meta.get("paused"))
         target_bpm = passage.take_bpm(score)
         check = check_run(summary, target_bpm, th)
         with self._take_lock:

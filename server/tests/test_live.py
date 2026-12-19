@@ -211,3 +211,83 @@ def test_ws_listen_without_a_piano(client_and_piece, monkeypatch):
         ws.send_json({"type": "listen", "source": "midi"})
         err = ws.receive_json()
         assert err["type"] == "error" and err["context"] == "listen" and "no MIDI input devices" in err["message"]
+
+
+# -- pausing a take ---------------------------------------------------------------------------------------
+def test_live_session_pause_ignores_notes_and_resumes_with_a_preroll(score):
+    from pianalytics.live import RESUME_PREROLL
+    s = LiveSession(score, Passage(1, 1, 100, 2.0))
+    s.start(100.0)
+    assert s.on_event(ev("on", 60, 102.0))[0]["verdict"] == "good"  # first note, at take time 2.0
+    assert s.pause(102.6) == {"type": "paused", "time": 2.6}
+    assert s.paused and s.was_paused
+    assert s.on_event(ev("on", 62, 102.7)) == [] and s.tick(150.0) == [] and not s.due(150.0)  # a long pause: nothing happens
+    assert s.pause(150.1) is None  # already paused
+    r = s.resume(200.0)
+    assert r == {"type": "resumed", "time": round(2.6 - RESUME_PREROLL, 6)} and not s.paused
+    assert s.take_time(200.0) == pytest.approx(2.6 - RESUME_PREROLL)
+    # the second note (take time 2.25) was due during the pre-roll window... it is still pending and can be played
+    assert s.on_event(ev("on", 62, 200.0 + (2.25 - (2.6 - RESUME_PREROLL))))[0]["verdict"] == "good"
+    assert s.resume(201.0) is None  # not paused
+
+
+def test_replay_source_pauses_and_resumes():
+    got: list[str] = []
+    loop = asyncio.new_event_loop()
+    t0 = time.perf_counter() + 0.05
+    src = ReplaySource([PlayedNote(60, 0.0, 0.05, 80), PlayedNote(62, 0.3, 0.35, 80)], t0)
+    src.start(lambda e: got.append(f"{e.kind}{e.pitch}"), loop)
+    try:
+        deadline = time.perf_counter() + 1.0
+        while "off60" not in got and time.perf_counter() < deadline:
+            loop.run_until_complete(asyncio.sleep(0.01))
+        src.pause()
+        loop.run_until_complete(asyncio.sleep(0.5))  # past when 62 was due
+        assert got == ["on60", "off60"]
+        src.resume(time.perf_counter() - 0.25)  # take time 0.25 now: 62 comes 0.05 s later
+        deadline = time.perf_counter() + 1.0
+        while "off62" not in got and time.perf_counter() < deadline:
+            loop.run_until_complete(asyncio.sleep(0.01))
+        assert got == ["on60", "off60", "on62", "off62"]
+    finally:
+        src.stop()
+        loop.close()
+
+
+def test_replay_source_runs_without_threads(monkeypatch):
+    """The Android app runs the server in Pyodide, which has no threads: the simulator uses an asyncio task."""
+    import pianalytics.inputs as inputs
+    monkeypatch.setattr(inputs, "threads_available", lambda: False)
+    got: list[str] = []
+
+    async def main():
+        src = ReplaySource([PlayedNote(60, 0.0, 0.05, 80), PlayedNote(62, 0.1, 0.15, 80)], time.perf_counter() + 0.02)
+        src.start(lambda e: got.append(f"{e.kind}{e.pitch}"), asyncio.get_running_loop())
+        assert src._thread is None
+        await asyncio.sleep(0.4)
+        src.stop()
+
+    asyncio.run(main())
+    assert got == ["on60", "off60", "on62", "off62"]
+
+
+def test_ws_pause_and_resume_a_take_which_then_does_not_count_for_the_ladder(client_and_piece):
+    client, pid = client_and_piece
+    with client.websocket_connect("/ws/play") as ws:
+        ws.send_json({"type": "start", "piece_id": pid, "first_bar": 1, "last_bar": 1, "tempo_percent": 100,
+                      "source": "simulator", "profile": "perfect", "lead_in": 0.8})
+        assert ws.receive_json()["type"] == "started"
+        ws.send_json({"type": "pause"})
+        paused = ws.receive_json()
+        assert paused["type"] == "paused" and paused["time"] < 0.8
+        time.sleep(1.2)  # the whole bar would have been played by now
+        ws.send_json({"type": "resume"})
+        resumed = ws.receive_json()
+        assert resumed == {"type": "resumed", "time": 0.0}  # paused within the pre-roll of the start: back to zero
+        msgs = collect_until_result(ws)
+    verdicts = [m["verdict"] for m in msgs if m["type"] == "judgement"]
+    assert verdicts == ["good"] * 4  # the simulator paused with the take
+    result = msgs[-1]
+    assert result["progress"]["gated_run"] is False  # a paused run is practice
+    take = client.get(f"/api/pieces/{pid}/takes/{result['take_id']}").json()
+    assert take["paused"] is True

@@ -58,12 +58,20 @@ To connect a real piano, see [BUILD.md](BUILD.md#connecting-a-midi-piano).
    early or late (60 to 120 ms), wrong or missed. Then the coach names the weakest bar and a drill. If the
    same bar keeps failing, the hints escalate up to a slow demo.
 
-   `Enter` continues, `Space` listens or plays, `B` goes back a step, and `Esc` saves and exits.
+   Every step has the **play bar** on top of the falling notes: restart, back and forward 5 seconds,
+   play/pause, and a bar to scrub through. In note by note, scrubbing chooses where to practise from, and
+   pausing a listen puts you on the chord the music had reached. During a take the bar pauses and resumes
+   it: the music runs back a second before it carries on, notes played while paused are not counted, and a
+   paused run is practice, so it never moves the tempo ladder. Scrubbing is off during a take.
+
+   `Enter` continues, `Space` listens, plays or pauses, `←` / `→` skip 5 seconds, `Home` restarts, `B`
+   goes back a step, and `Esc` saves and exits.
 4. **Tempo ladder and mastery.** A clean run of the whole section (95% of notes, steady timing, at the
    tempo) moves it up a rung: 50%, 70%, then 100%. The first clean run also opens the next section. Clean
    runs at 100% on two different days master it, and it comes back for review after 1, 3 and 7 days.
 5. **Play** (on every piece in the Library) plays the file on the sampled grand with the falling notes:
-   play, pause, restart, scrub, tempo 25 to 150%, either hand alone, loop a section. You can also replay
+   the play bar at the top (restart, back and forward 5 seconds, play/pause, scrub), tempo 25 to 150%,
+   either hand alone, loop a section. You can also replay
    any saved take over the score.
 6. **Recap** summarises the last seven days: hardest bars, accuracy trend, what was mastered, and what to
    do next week.

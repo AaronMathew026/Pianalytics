@@ -45,4 +45,20 @@ describe('note by note', () => {
     w.restart();
     expect([w.index, w.wrong, w.firstTry().clean]).toEqual([0, 0, 3]);
   });
+
+  it('scrubs to the chord at a time, back or forward, and un-finishes a finished passage', () => {
+    const w = new WaitSession(NOTES);
+    w.noteOn(61); // a wrong key on the first chord
+    w.jumpTo(1.4); // forward, to the D4 at 1.5
+    expect([w.index, w.remaining()]).toEqual([1, [62]]);
+    w.noteOn(62);
+    w.noteOn(64);
+    expect(w.done).toBe(true);
+    w.jumpTo(0); // back to the start: the passage is to play again
+    expect(w.done).toBe(false);
+    expect(w.index).toBe(0);
+    expect(w.firstTry()).toEqual({ clean: 3, total: 3 }); // first tries from here on are counted afresh
+    w.jumpTo(9);
+    expect(w.done).toBe(true);
+  });
 });

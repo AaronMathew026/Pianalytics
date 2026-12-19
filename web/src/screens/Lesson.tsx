@@ -17,6 +17,7 @@ import { WaitSession } from '../learn/wait';
 import { learnHref, navigate, pieceHref, playHref } from '../router';
 import { Empty, Kbd, LoadError, Segmented, toast, useLoad } from '../ui';
 import { barsToTimeline, pitchRange, toTimeline, type ScoreNote, type TimelineNote } from '../viz/layout';
+import { PlayBar } from '../viz/PlayBar';
 import { Transport } from '../viz/transport';
 import { AudioStatus } from './Play';
 import { barsTitle, ModeDialog } from './Piece';
@@ -66,6 +67,7 @@ interface Slots {
   bottom: HTMLElement | null;
   status: HTMLElement | null;
   overlay: HTMLElement | null;
+  bar: HTMLElement | null;
 }
 type NoteSink = (kind: 'on' | 'off', pitch: number, velocity: number) => void;
 type StepResult = { kind: 'notes'; wrong: number; clean: number; total: number } | { kind: 'time'; result: TakeResult; passed: boolean };
@@ -125,11 +127,11 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
   const keys = useMemo(() => new ComputerKeys(), []);
   const sink = useRef<NoteSink | null>(null);
   const setSink = useCallback((f: NoteSink | null) => void (sink.current = f), []);
-  const [slots, setSlots] = useState<Slots>({ top: null, bottom: null, status: null, overlay: null });
+  const [slots, setSlots] = useState<Slots>({ top: null, bottom: null, status: null, overlay: null, bar: null });
   // stable callback refs: a new function each render would detach and re-attach, setting state every time
   const slot = useMemo(() => {
     const make = (k: keyof Slots) => (el: HTMLElement | null) => setSlots((s) => (s[k] === el ? s : { ...s, [k]: el }));
-    const refs = { top: make('top'), bottom: make('bottom'), status: make('status'), overlay: make('overlay') };
+    const refs = { top: make('top'), bottom: make('bottom'), status: make('status'), overlay: make('overlay'), bar: make('bar') };
     return (k: keyof Slots) => refs[k];
   }, []);
   const [pianoStatus, setPianoStatus] = useState(transport?.pianoStatus ?? { state: 'idle' as const, loaded: 0, total: 0 });
@@ -316,6 +318,7 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
       )}
       <div ref={slot('top')} hidden={choosing} />
       <section className="stage-panel lesson-stage" hidden={!stageShown} aria-label="Falling notes">
+        <div ref={slot('bar')} />
         <div className="stage-wrap">
           <canvas ref={canvasRef} className="stage" />
           <div ref={slot('overlay')} className="stage-overlay" />
@@ -479,38 +482,57 @@ function passageView(score: ScoreJson, section: GuideSection, first: number, las
 }
 
 /** Play the passage through once (Listen), then hand the view back. */
+/**
+ * Listening to a passage on the play bar: play from where the bar is, pause and carry on, scrub. ``after`` runs
+ * when listening ends (played to the end, or stopped), to put the step back as it was.
+ */
 function useListen(transport: Transport, after: () => void) {
-  const [on, setOn] = useState(false);
-  const onRef = useRef(false);
+  const [state, setState] = useState<'off' | 'playing' | 'paused'>('off');
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const afterRef = useRef(after);
   afterRef.current = after;
   useEffect(
     () =>
       transport.onEnd(() => {
-        if (!onRef.current) return;
-        onRef.current = false;
-        setOn(false);
+        if (stateRef.current === 'off') return;
+        setState('off');
         afterRef.current();
       }),
     [transport],
   );
-  useEffect(() => () => void (onRef.current && transport.pause()), [transport]);
-  const start = async (view: View) => {
+  useEffect(() => () => void (stateRef.current !== 'off' && transport.pause()), [transport]);
+  /** From `from` (the bar's place; the start if at the end). */
+  const start = async (view: View, from = 0) => {
     transport.setAudioNotes(view.notes as TimedNote[]);
     transport.duration = view.duration;
-    transport.seek(0);
-    onRef.current = true;
-    setOn(true);
+    transport.seek(from >= view.duration - 0.05 ? 0 : Math.max(0, from));
+    setState('playing');
+    await transport.play();
+  };
+  const pause = () => {
+    if (stateRef.current !== 'playing') return;
+    transport.pause();
+    setState('paused');
+  };
+  const resume = async () => {
+    if (stateRef.current !== 'paused') return;
+    setState('playing');
     await transport.play();
   };
   const stop = () => {
-    if (!onRef.current) return;
-    onRef.current = false;
-    setOn(false);
+    if (stateRef.current === 'off') return;
+    setState('off');
     transport.pause();
     afterRef.current();
   };
-  return { listening: on, start, stop };
+  /** Play / pause on the bar: start from the bar's place, pause, carry on. */
+  const toggle = (view: View) => {
+    if (stateRef.current === 'playing') pause();
+    else if (stateRef.current === 'paused') void resume();
+    else void start(view, transport.clock.now());
+  };
+  return { listening: state !== 'off', playing: state === 'playing', state, start, pause, resume, stop, toggle };
 }
 
 /** Enter and Space for a step's two main actions, ignored while typing or in a dialog. */
@@ -554,10 +576,13 @@ function IntroStep({ ctx, steps, done, prefs, index, count, onStart }: { ctx: Ct
     transport.seek(0);
   }, [transport, view]);
   const l = useListen(transport, () => transport.seek(0));
-  useStepKeys(onStart, () => (l.listening ? l.stop() : void l.start(view)));
+  useStepKeys(onStart, () => l.toggle(view));
   const plan = steps.filter((s) => s.kind === 'notes' || s.kind === 'time');
   return (
     <>
+      <Portal el={ctx.slots.bar}>
+        <PlayBar transport={transport} playing={l.playing} onToggle={() => l.toggle(view)} playLabel="Listen" keys note={`the section at ${rung}%`} />
+      </Portal>
       <Portal el={ctx.slots.top}>
         <div className="lesson-card pop-in">
           <div className="lc-eyebrow">
@@ -622,8 +647,8 @@ function IntroStep({ ctx, steps, done, prefs, index, count, onStart }: { ctx: Ct
           <button type="button" className="btn primary large" onClick={onStart}>
             Start <Kbd>↵</Kbd>
           </button>
-          <button type="button" className="btn large" onClick={() => (l.listening ? l.stop() : void l.start(view))}>
-            {l.listening ? '❚❚ Stop' : `▶ Listen to the section at ${rung}%`} <Kbd>Space</Kbd>
+          <button type="button" className="btn large" onClick={() => l.toggle(view)}>
+            {l.playing ? '❚❚ Pause' : l.state === 'paused' ? '▶ Carry on listening' : `▶ Listen to the section at ${rung}%`} <Kbd>Space</Kbd>
           </button>
         </div>
       </Portal>
@@ -784,7 +809,38 @@ function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: Step; on
     });
   }
 
-  useStepKeys(finished ? onNext : null, finished ? again : () => (l.listening ? l.stop() : void l.start(view)));
+  // the play bar: listen from the place in the music, pause to practise from there, scrub to choose the place
+  function pauseHere() {
+    const t = transport.clock.now();
+    const last = session.groups[session.groups.length - 1]?.time ?? 0;
+    session.jumpTo(Math.min(t, last));
+    setFinished(false);
+    l.stop(); // puts the clock back on the chord now waited for
+    transport.stage.pressed.clear();
+    showCurrent();
+    rerender();
+  }
+  function listenToggle() {
+    if (l.listening) pauseHere();
+    else void l.start(view, transport.clock.now());
+  }
+  function scrub(t: number) {
+    if (l.listening) {
+      transport.seek(t);
+      return;
+    }
+    // scrubbing never finishes the passage: the last chord is still to play
+    const last = session.groups[session.groups.length - 1]?.time ?? 0;
+    session.jumpTo(Math.min(t, last));
+    setFinished(false);
+    glide.current = null;
+    transport.stage.pressed.clear();
+    transport.clock.seek(session.current?.time ?? 0);
+    showCurrent();
+    rerender();
+  }
+
+  useStepKeys(finished ? onNext : null, finished ? again : listenToggle);
 
   const cur = session.current;
   const ft = session.firstTry();
@@ -792,6 +848,18 @@ function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: Step; on
   const keysRange = `${noteName(octave)}–${noteName(octave + KEYS_SPAN)}`;
   return (
     <>
+      <Portal el={ctx.slots.bar}>
+        <PlayBar
+          transport={transport}
+          playing={l.listening}
+          onToggle={listenToggle}
+          onSeek={scrub}
+          playLabel={`Listen at ${step.tempo}%`}
+          pauseLabel="Pause here"
+          keys
+          note={l.listening ? 'pause to practise from here' : 'drag to choose where to practise from'}
+        />
+      </Portal>
       <Portal el={ctx.slots.top}>
         <div className="lesson-card slim pop-in">
           <div className="lc-eyebrow">{stepEyebrow(step)}</div>
@@ -854,8 +922,8 @@ function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: Step; on
           </div>
         ) : (
           <div className="lesson-actions">
-            <button type="button" className="btn" onClick={() => (l.listening ? l.stop() : void l.start(view))}>
-              {l.listening ? '❚❚ Stop' : `▶ Listen at ${step.tempo}%`} <Kbd>Space</Kbd>
+            <button type="button" className="btn" onClick={listenToggle}>
+              {l.listening ? '❚❚ Pause here' : `▶ Listen at ${step.tempo}%`} <Kbd>Space</Kbd>
             </button>
             <button type="button" className="btn ghost" onClick={showMe} disabled={!cur}>
               Play the next notes for me
@@ -883,6 +951,7 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
     [score, section, step.firstBar, step.lastBar, step.hands, tempo],
   );
   const [phase, setPhase] = useState<'ready' | 'starting' | 'running' | 'result'>('ready');
+  const [paused, setPaused] = useState(false);
   const [result, setResult] = useState<TakeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(0);
@@ -911,13 +980,24 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
 
   useEffect(() => {
     const h = socket.handlers;
-    const saved = { started: h.started, judgement: h.judgement, noteOff: h.noteOff, result: h.result, error: h.error };
+    const saved = { started: h.started, judgement: h.judgement, noteOff: h.noteOff, result: h.result, error: h.error, paused: h.paused, resumed: h.resumed };
     h.started = (m) => {
       const stage = transport.stage;
       stage.resetStates();
       transport.duration = m.end_time + 0.2;
       transport.clock.anchor(-(m.starts_in ?? 0), performance.now());
+      setPaused(false);
       setPhase('running');
+    };
+    h.paused = (t) => {
+      transport.clock.pause();
+      transport.clock.seek(t);
+      transport.stage.pressed.clear();
+      setPaused(true);
+    };
+    h.resumed = (t) => {
+      transport.clock.anchor(t, performance.now());
+      setPaused(false);
     };
     h.judgement = (m) => {
       const stage = transport.stage;
@@ -940,6 +1020,7 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
     h.noteOff = (pitch) => transport.stage.pressed.delete(pitch);
     h.result = (m) => {
       transport.clock.pause();
+      setPaused(false);
       transport.stage.pressed.clear();
       const passed = step.whole ? m.progress.clean || m.summary.note_accuracy >= passMark : m.summary.note_accuracy >= passMark;
       setResult(m);
@@ -998,14 +1079,16 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
     });
   }
   const stop = () => socket.stop();
+  const pauseToggle = () => (paused ? socket.resume() : socket.pause());
 
   const passed = result ? (step.whole ? result.progress.clean || result.summary.note_accuracy >= passMark : result.summary.note_accuracy >= passMark) : false;
   useStepKeys(
     phase === 'result' ? (passed ? onNext : start) : phase === 'ready' ? start : null,
-    phase === 'running' || phase === 'starting' ? stop : phase === 'result' ? (passed ? start : null) : () => (l.listening ? l.stop() : void l.start(view)),
+    phase === 'running' ? pauseToggle : phase === 'starting' ? null : phase === 'result' ? (passed ? start : null) : () => l.toggle(view),
   );
 
-  const countIn = phase === 'running' && now < TAKE_LEAD_IN ? Math.ceil(TAKE_LEAD_IN - now) : null;
+  const countIn = phase === 'running' && !paused && now < TAKE_LEAD_IN ? Math.ceil(TAKE_LEAD_IN - now) : null;
+  const live = phase === 'running' || phase === 'starting';
   const rung = step.whole ? step.tempo : null;
   return (
     <>
@@ -1022,10 +1105,36 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
           {step.tip && <p className="tip">{step.tip}</p>}
         </div>
       </Portal>
-      <Portal el={ctx.slots.overlay}>{countIn !== null && <div className="count-in numeral">{countIn}</div>}</Portal>
+      <Portal el={ctx.slots.bar}>
+        {live ? (
+          <PlayBar
+            transport={transport}
+            playing={phase === 'running' && !paused}
+            onToggle={() => phase === 'running' && pauseToggle()}
+            canSeek={false}
+            seekHint="A scored take plays straight through: pause it, or stop it and start again"
+            playLabel="Resume"
+            pauseLabel="Pause"
+            note={paused ? 'paused: practice run' : 'scoring'}
+          />
+        ) : (
+          <PlayBar transport={transport} playing={l.playing} onToggle={() => l.toggle(view)} playLabel="Listen" keys note={phase === 'result' ? 'your take, judged' : `at ${tempo}%`} />
+        )}
+      </Portal>
+      <Portal el={ctx.slots.overlay}>
+        {countIn !== null && <div className="count-in numeral">{countIn}</div>}
+        {paused && (
+          <div className="paused-card">
+            <b>Paused</b>
+            <span>Space to carry on: the music runs back a second first. A paused run is practice and does not move the tempo ladder.</span>
+          </div>
+        )}
+      </Portal>
       <Portal el={ctx.slots.status}>
         <span>
-          {phase === 'running' ? (
+          {phase === 'running' && paused ? (
+            <span className="muted">Paused · notes played now are not counted</span>
+          ) : phase === 'running' ? (
             <>
               <span className="dot live" /> {ctx.source === 'midi' ? 'Listening to your piano' : ctx.source === 'simulator' ? 'The simulated pianist is playing' : 'Play with keys A–; or click the keys'}
             </>
@@ -1044,17 +1153,22 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
           <TakeResultPanel result={result} passed={passed} whole={step.whole} passMark={passMark} onAgain={start} onNext={onNext} pieceId={ctx.piece.id} />
         ) : (
           <div className="lesson-actions">
-            {phase === 'running' || phase === 'starting' ? (
-              <button type="button" className="btn large" onClick={stop}>
-                ■ Stop <Kbd>Space</Kbd>
-              </button>
+            {live ? (
+              <>
+                <button type="button" className="btn large" onClick={pauseToggle} disabled={phase !== 'running'}>
+                  {paused ? '▶ Resume' : '❚❚ Pause'} <Kbd>Space</Kbd>
+                </button>
+                <button type="button" className="btn ghost large" onClick={stop}>
+                  ■ Stop
+                </button>
+              </>
             ) : (
               <>
                 <button type="button" className="btn primary large" onClick={start}>
                   ● Start <Kbd>↵</Kbd>
                 </button>
-                <button type="button" className="btn large" onClick={() => (l.listening ? l.stop() : void l.start(view))}>
-                  {l.listening ? '❚❚ Stop' : '▶ Listen first'} <Kbd>Space</Kbd>
+                <button type="button" className="btn large" onClick={() => l.toggle(view)}>
+                  {l.playing ? '❚❚ Pause' : l.state === 'paused' ? '▶ Carry on listening' : '▶ Listen first'} <Kbd>Space</Kbd>
                 </button>
                 <span className="tempo-pick">
                   <span className="small faint">Tempo</span>

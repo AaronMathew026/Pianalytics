@@ -6,6 +6,7 @@ Client -> server (JSON):
      "profile"?: "learner" | "perfect", "session_step"?: str}
     {"type": "note", "kind": "on" | "off", "pitch": int, "velocity": int}   (virtual keyboard)
     {"type": "stop"}
+    {"type": "pause"} / {"type": "resume"}   (a paused take ignores notes; it resumes a second before where it stopped)
     {"type": "listen", "source": "midi" | "virtual", "port"?: str}   (note-by-note learning: raw notes, no take)
     {"type": "unlisten"}
     {"type": "ping", "client": float}   (clock sync)
@@ -14,6 +15,7 @@ Server -> client:
     {"type": "started", "passage", "end_time", "expected", "source", "port"?}
     {"type": "judgement", "verdict", "pitch", "time", "expected_id", "offset", "bar", "hand", "wall_ms"?}
     {"type": "note_off", "pitch", "time"}
+    {"type": "paused", "time"} / {"type": "resumed", "time"}   (take time; a paused take never counts for the ladder)
     {"type": "result", "take_id", "summary", "feedback"?, "latency_ms"}
     {"type": "listening", "source", "port"?}
     {"type": "input", "kind": "on" | "off", "pitch", "velocity"}   (while listening)
@@ -107,6 +109,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             latency = _latency_stats(s.latencies_ms)
             take["latency_ms"] = latency
             take["source"] = meta["source"]
+            take["paused"] = s.was_paused
             extra = await run_in_threadpool(finish_take, meta["piece_id"], s.passage, take, meta)
             out.put_nowait({"type": "result", "summary": take["summary"], "latency_ms": latency, **extra})
 
@@ -215,6 +218,23 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                     await start_take(req)
                 elif typ == "stop":
                     await end_take()
+                elif typ in ("pause", "resume"):
+                    s = cur["session"]
+                    if s is None or s.finished:
+                        continue
+                    now = time.perf_counter()
+                    src = cur["source"]
+                    if typ == "pause":
+                        msg = s.pause(now)
+                        if msg and isinstance(src, ReplaySource):
+                            src.pause()
+                    else:
+                        msg = s.resume(now)
+                        if msg and isinstance(src, ReplaySource):
+                            src.resume(s.t0)
+                    if msg:
+                        cur["meta"]["paused"] = True
+                        out.put_nowait(msg)
                 elif typ == "listen":
                     await start_listen(req)
                 elif typ == "unlisten":
@@ -234,4 +254,4 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                 send_task.cancel()
 
 
-__all__ = ["register_play_socket", "AfterTake"]
+__all__ = ["register_play_socket"]

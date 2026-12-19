@@ -7,6 +7,7 @@ import { loadCourse, type Course } from '../learn/course';
 import { learnHref, navigate, pieceHref, playHref } from '../router';
 import { BackButton, Kbd, LoadError, Segmented, Switch, useLoad } from '../ui';
 import { barsToTimeline, pitchRange, toTimeline, type ScoreNote } from '../viz/layout';
+import { PlayBar } from '../viz/PlayBar';
 import { Transport } from '../viz/transport';
 import type { PlayedNote, Verdict } from '../viz/visualiser';
 
@@ -41,7 +42,6 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [transport, setTransport] = useState<Transport | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [now, setNow] = useState(0);
   const [pianoStatus, setPianoStatus] = useState<PianoStatus>({ state: 'idle', loaded: 0, total: 0 });
   const loopRef = useRef(loop);
   loopRef.current = loop;
@@ -63,10 +63,8 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
         void t.play();
       } else setPlaying(false);
     });
-    const iv = window.setInterval(() => setNow(t.clock.now()), 100);
     (window as unknown as { __pianalytics?: unknown }).__pianalytics = { transport: t };
     return () => {
-      window.clearInterval(iv);
       offStatus();
       offEnd();
       t.dispose();
@@ -186,28 +184,8 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
       </div>
 
       <section className="stage-panel" aria-label="Falling notes">
+        {transport && <PlayBar transport={transport} playing={playing} onToggle={() => void toggle()} note={loop ? 'looping' : undefined} />}
         <canvas ref={canvasRef} className="stage tall" aria-label="Falling notes" />
-        <div className="transport">
-          <button type="button" className="btn primary play" onClick={() => void toggle()} aria-label={playing ? 'Pause' : 'Play'}>
-            {playing ? '❚❚ Pause' : '▶ Play'}
-          </button>
-          <button type="button" className="btn ghost small" onClick={() => transport?.seek(0)} title="Restart (Home)">
-            ⟲ Restart
-          </button>
-          <input
-            className="scrub"
-            type="range"
-            min={0}
-            max={view.duration}
-            step={0.01}
-            value={Math.min(now, view.duration)}
-            onChange={(e) => transport?.seek(Number(e.target.value))}
-            aria-label="Position"
-          />
-          <span className="time">
-            {fmtClock(now)} / {fmtClock(view.duration)}
-          </span>
-        </div>
         <div className="stage-foot small">
           <AudioStatus status={pianoStatus} />
           <span className="legend">
@@ -308,7 +286,4 @@ export function AudioStatus({ status }: { status: PianoStatus }) {
   return <span className="muted">Preparing sound…</span>;
 }
 
-export function fmtClock(s: number): string {
-  const t = Math.max(0, s);
-  return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-}
+export { fmtClock } from '../viz/PlayBar';

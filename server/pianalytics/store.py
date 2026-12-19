@@ -429,7 +429,7 @@ class Store:
                  int(take.get("clean", False)), s["note_accuracy"], s["timing_error_beats"], s["played_bpm"],
                  take.get("target_bpm", p.get("bpm", 0.0)), int(take.get("score", 0)), int(take.get("xp", 0)),
                  json.dumps(s.get("bars", [])), json.dumps(take.get("feedback")) if take.get("feedback") is not None else None,
-                 json.dumps({k: take[k] for k in ("passage", "played", "judgements", "summary") if k in take}, separators=(",", ":"))))
+                 json.dumps({k: take[k] for k in ("passage", "played", "judgements", "summary", "paused") if k in take}, separators=(",", ":"))))
         return tid
 
     _TAKE_COLS = ("id, piece_id, created_at, day, section_id, session_step, source, label, first_bar, last_bar, tempo_percent, hands,"

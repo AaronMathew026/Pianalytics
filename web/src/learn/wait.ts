@@ -88,6 +88,18 @@ export class WaitSession {
     this.struck.clear();
   }
 
+  /**
+   * Move the place in the music to the first chord at or after `time` (a scrub). Chords before it count as
+   * played; the ones from it onwards are to play again, first try included.
+   */
+  jumpTo(time: number) {
+    let i = this.groups.findIndex((g) => g.time >= time - 0.02);
+    if (i < 0) i = this.groups.length;
+    this.index = i;
+    this.struck.clear();
+    for (let k = i; k < this.groups.length; k++) this.missedFirstTry[k] = false;
+  }
+
   restart() {
     this.index = 0;
     this.wrong = 0;

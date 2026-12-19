@@ -62,8 +62,8 @@ are ignored for scoring.
 ## Tests
 
 ```sh
-cd server && ../.venv/bin/python -m pytest     # Python: 177 tests
-cd web && npm test                             # TypeScript (vitest): 36 tests
+cd server && ../.venv/bin/python -m pytest     # Python: 181 tests
+cd web && npm test                             # TypeScript (vitest): 37 tests
 cd web && npm run typecheck                    # tsc, strict
 ```
 
@@ -71,8 +71,8 @@ Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 177 tests | Linux, Python 3.11 | 177 passed |
-| vitest, 36 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
+| pytest, 181 tests | Linux, Python 3.11 | 181 passed |
+| vitest, 37 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
 fake runner. The test suite never calls the real CLI and costs nothing.
@@ -174,7 +174,7 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 | MIDI file parsing, guide schema, aligner, simulator, teaching rules, storage, API, WebSocket loop | Unit and integration tests, Windows and Linux. |
 | Visualiser at 60 fps with the 5-minute piece | Measured in headless Edge: draw time p99 0.4 ms per frame. **Not** measured in a visible window on a vsync-locked display, and both whole-piece runs had other heavy load on the machine (see docs/evidence). |
 | Live input to visualiser under 20 ms | Measured with the simulator and the virtual keyboard: p95 4.6-7.6 ms in the first measurement (machine load not recorded); p95 13-16 ms with a game running, with a few notes over 20 ms. **The USB and driver part of a real MIDI path is not included.** |
-| Lesson flow in the browser (upload choice, Full AI course status through Plan and Generate, course page, per-section teaching modes, note-by-note, in-time takes, section done, player, replay, back buttons, phone width) | Driven end to end in headless Chromium with the simulated pianist and the virtual keyboard; no console errors. Claude was replaced by a stand-in during those runs (a stub binary, or an injected runner returning valid plan and guide answers), so no real Claude run happened for the new flow. |
+| Lesson flow in the browser (upload choice, Full AI course status through Plan and Generate, course page, per-section teaching modes, note-by-note, in-time takes, section done, player, replay, back buttons, play bars with pause, rewind and scrub in the player and every lesson step, a paused take, phone width) | Driven end to end in headless Chromium with the simulated pianist and the virtual keyboard; no console errors. Claude was replaced by a stand-in during those runs (a stub binary, or an injected runner returning valid plan and guide answers), so no real Claude run happened for the new flow. |
 | Note-by-note listening on a real piano (`listen` over USB MIDI) | **Not tested on hardware.** Tested with a fake MIDI port (`tests/test_live.py`). |
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |

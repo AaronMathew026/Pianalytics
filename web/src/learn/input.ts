@@ -33,6 +33,10 @@ export interface SocketHandlers {
   judgement?: (m: Judgement) => void;
   noteOff?: (pitch: number) => void;
   result?: (m: TakeResult) => void;
+  /** a take was paused at take time `time` */
+  paused?: (time: number) => void;
+  /** a paused take carries on from take time `time` (a second before where it stopped) */
+  resumed?: (time: number) => void;
   error?: (message: string, context?: string) => void;
   closed?: () => void;
 }
@@ -88,6 +92,12 @@ export class PlaySocket {
       case 'result':
         h.result?.(m as unknown as TakeResult);
         break;
+      case 'paused':
+        h.paused?.(m.time as number);
+        break;
+      case 'resumed':
+        h.resumed?.(m.time as number);
+        break;
       case 'error':
         h.error?.(m.message as string, m.context as string | undefined);
         break;
@@ -113,6 +123,13 @@ export class PlaySocket {
   }
   stop() {
     if (this.ws) void this.send({ type: 'stop' });
+  }
+  /** Pause the running take: its clock stops and notes are ignored until resume. */
+  pause() {
+    if (this.ws) void this.send({ type: 'pause' });
+  }
+  resume() {
+    if (this.ws) void this.send({ type: 'resume' });
   }
   /** A virtual-keyboard note during a take (the server judges it). */
   note(kind: 'on' | 'off', pitch: number, velocity = 80) {

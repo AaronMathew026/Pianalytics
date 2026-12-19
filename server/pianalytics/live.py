@@ -12,6 +12,7 @@ from .simulate import PlayedNote
 from .takes import Passage, take_record
 
 TAIL = 0.6  # seconds after the last bar before a take ends on its own
+RESUME_PREROLL = 1.0  # after a pause the take resumes this many seconds earlier, so the music runs back in
 
 
 class LiveSession:
@@ -26,6 +27,8 @@ class LiveSession:
         self._open: dict[int, int] = {}  # pitch -> index in _played of the still-held note
         self.finished = False
         self.latencies_ms: list[float] = []
+        self.paused_at: float | None = None  # perf_counter value while paused
+        self.was_paused = False  # a paused run is practice: it never counts for the tempo ladder or mastery
 
     def start(self, t0: float) -> dict:
         self.t0 = t0
@@ -35,8 +38,30 @@ class LiveSession:
     def take_time(self, perf: float) -> float:
         return perf - self.t0
 
+    @property
+    def paused(self) -> bool:
+        return self.paused_at is not None
+
+    def pause(self, perf: float) -> dict | None:
+        """Stop the take's clock. Notes played while paused are ignored."""
+        if self.t0 is None or self.finished or self.paused:
+            return None
+        self.paused_at = perf
+        self.was_paused = True
+        return {"type": "paused", "time": round(perf - self.t0, 6)}
+
+    def resume(self, perf: float) -> dict | None:
+        """Start the clock again, ``RESUME_PREROLL`` seconds before where it stopped (never before zero)."""
+        if self.t0 is None or self.finished or not self.paused:
+            return None
+        stopped = self.paused_at - self.t0
+        at = max(0.0, stopped - RESUME_PREROLL)
+        self.t0 = perf - at
+        self.paused_at = None
+        return {"type": "resumed", "time": round(at, 6)}
+
     def on_event(self, ev: NoteEvent) -> list[dict]:
-        if self.t0 is None or self.finished:
+        if self.t0 is None or self.finished or self.paused:
             return []
         t = ev.t - self.t0
         if ev.kind == "on":
@@ -52,17 +77,19 @@ class LiveSession:
 
     def tick(self, perf: float) -> list[dict]:
         """Called every few milliseconds: declares misses whose window closed."""
-        if self.t0 is None or self.finished:
+        if self.t0 is None or self.finished or self.paused:
             return []
         t = perf - self.t0
         return [self._judgement_msg(j) for j in self.aligner.advance(t)]
 
     def due(self, perf: float) -> bool:
-        return self.t0 is not None and perf - self.t0 >= self.end_time
+        return self.t0 is not None and not self.paused and perf - self.t0 >= self.end_time
 
     def finish(self, perf: float) -> dict:
         """End the take: remaining notes become misses; returns the take record (played, judgements, summary)."""
         self.finished = True
+        if self.paused:
+            perf = self.paused_at
         t_end = perf - self.t0 if self.t0 is not None else 0.0
         self.aligner.finish()
         played = [PlayedNote(p, on, off if off is not None else max(on + 0.05, t_end), vel) for p, on, off, vel in self._played]

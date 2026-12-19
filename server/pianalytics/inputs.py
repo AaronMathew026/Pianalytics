@@ -14,6 +14,7 @@ Real-hardware status: MidiInputSource has only been exercised with injected mido
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -68,7 +69,8 @@ class VirtualSource(NoteSource):
 
 
 class ReplaySource(NoteSource):
-    """Plays ``notes`` (times relative to ``t0``, a perf_counter value) from a background thread."""
+    """Plays ``notes`` (times relative to ``t0``, a perf_counter value) from a background thread, or from an
+    asyncio task where there are no threads (Pyodide, in the Android app). Pausable, for paused takes."""
     name = "simulator"
 
     def __init__(self, notes: list[PlayedNote], t0: float):
@@ -81,15 +83,39 @@ class ReplaySource(NoteSource):
         self._t0 = t0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._task: asyncio.Task | None = None
+        self._lock = threading.Lock()
+        self._paused = False
+
+    def pause(self) -> None:
+        with self._lock:
+            self._paused = True
+
+    def resume(self, take_t0: float) -> None:
+        """Carry on with the take's new time zero. Events are played in order, so none is played twice."""
+        with self._lock:
+            self._paused = False
+            self._t0 = take_t0
+
+    def _target(self, at: float) -> float | None:
+        with self._lock:
+            return None if self._paused else self._t0 + at
 
     def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
+        if not threads_available():
+            self._task = loop.create_task(self._run_async(sink))
+            return
+
         def run():
             for at, is_on, pitch, vel in self._events:
-                target = self._t0 + at
                 while True:  # coarse sleep, then a short spin for sub-millisecond accuracy
-                    remaining = target - time.perf_counter()
                     if self._stop.is_set():
                         return
+                    target = self._target(at)
+                    if target is None:  # paused
+                        time.sleep(0.01)
+                        continue
+                    remaining = target - time.perf_counter()
                     if remaining <= 0:
                         break
                     time.sleep(min(0.05, remaining - 0.002) if remaining > 0.003 else 0)
@@ -102,10 +128,32 @@ class ReplaySource(NoteSource):
         self._thread = threading.Thread(target=run, name="pianalytics-replay", daemon=True)
         self._thread.start()
 
+    async def _run_async(self, sink: Sink) -> None:
+        for at, is_on, pitch, vel in self._events:
+            while True:
+                if self._stop.is_set():
+                    return
+                target = self._target(at)
+                if target is None:
+                    await asyncio.sleep(0.01)
+                    continue
+                remaining = target - time.perf_counter()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(0.05, remaining))
+            sink(now_event("on" if is_on else "off", pitch, vel))
+
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=1.0)
+        if self._task is not None:
+            self._task.cancel()
+
+
+def threads_available() -> bool:
+    """False in Pyodide (the Android app), where Python has no threads."""
+    return sys.platform != "emscripten"
 
 
 def list_midi_inputs() -> dict:
