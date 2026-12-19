@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+local.properties
+.cache/
+# made by build_bundle.py
+app/src/main/assets/www/
+*.keystore
+*.jks

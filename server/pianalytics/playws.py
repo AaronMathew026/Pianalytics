@@ -39,7 +39,7 @@ from collections.abc import Callable
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from .inputs import MidiInputSource, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs
+from .inputs import NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs, open_midi_source
 from .score import Score
 from .live import LiveSession
 from .simulate import PerformerProfile, simulate_performance
@@ -146,7 +146,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if kind != "midi":  # the virtual keyboard is read in the browser itself
                 out.put_nowait({"type": "listening", "source": "virtual"})
                 return
-            source = MidiInputSource(req.get("port") or None)
+            source = open_midi_source(req.get("port") or None)
             try:
                 await run_in_threadpool(source.start, listen_sink, loop)
             except Exception as exc:  # e.g. no MIDI device, or the port is busy
@@ -182,7 +182,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                 t0 = time.perf_counter() + 0.05  # leave the started message time to arrive
                 source = ReplaySource(notes, t0)
             elif kind == "midi":
-                source = MidiInputSource(req.get("port") or None)
+                source = open_midi_source(req.get("port") or None)
                 t0 = None
             else:
                 kind = "virtual"

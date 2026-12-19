@@ -156,8 +156,30 @@ def threads_available() -> bool:
     return sys.platform != "emscripten"
 
 
+class MidiBackend:
+    """Where USB MIDI comes from. The default is mido/python-rtmidi; the Android app installs its own, which
+    reads Android's MIDI service through the app shell (see ``pianalytics.embedded``)."""
+
+    def inputs(self) -> dict:
+        return _mido_inputs()
+
+    def source(self, port_name: str | None) -> NoteSource:
+        return MidiInputSource(port_name)
+
+
+midi_backend = MidiBackend()
+
+
 def list_midi_inputs() -> dict:
     """Input port names for the device picker. Never raises: no backend or no device is a normal state."""
+    return midi_backend.inputs()
+
+
+def open_midi_source(port_name: str | None) -> NoteSource:
+    return midi_backend.source(port_name)
+
+
+def _mido_inputs() -> dict:
     try:
         import mido
         return {"available": True, "ports": list(mido.get_input_names()), "error": None}

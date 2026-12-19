@@ -64,7 +64,7 @@ export function SettingsScreen({ onSaved }: { onSaved: (s: Settings) => void }) 
         <div>
           <div className="eyebrow">Settings</div>
           <h1>Settings</h1>
-          <p>Stored on this computer with your library.</p>
+          <p>Stored on this device with your library.</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn ghost" disabled={!dirty || saving} onClick={() => { setDraft(structuredClone(saved.settings)); setErrors({}); }}>

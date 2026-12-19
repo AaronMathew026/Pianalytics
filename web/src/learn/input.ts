@@ -4,10 +4,11 @@
 //  - the virtual keyboard: the computer keys (A–; white, W E T Y U O P black, Z/X octave) or clicks on the
 //    drawn keys, read here and, during a take, sent to the server to be judged;
 //  - the simulated pianist: plays the notes for you (server-side in a take, here in note by note).
+import { IN_APP } from '../platform';
 import type { TakeResult } from '../api';
 
 export type Source = 'virtual' | 'simulator' | 'midi';
-export const SOURCE_LABEL: Record<Source, string> = { virtual: 'Computer keyboard', midi: 'USB MIDI piano', simulator: 'Simulated pianist' };
+export const SOURCE_LABEL: Record<Source, string> = { virtual: IN_APP ? 'On-screen keys' : 'Computer keyboard', midi: 'USB MIDI piano', simulator: 'Simulated pianist' };
 
 export interface Judgement {
   type: 'judgement';

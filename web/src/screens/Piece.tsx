@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type ClaudeInfo, type Generation, type GuideSection, type LessonPrefs, type LessonState, type SectionProgress, type TakeSummaryRow } from '../api';
+import { IN_APP } from '../platform';
 import { CourseModelFields, FullCourseSteps, initialModels, trimModels } from '../course/CourseModels';
 import { describePrefs, PathPicker } from '../course/PathPicker';
 import { fmtDuration, fmtPercent, fmtRelativeDay } from '../format';
@@ -293,10 +294,12 @@ function CourseBanner({ pieceId, generation: g, createdAt, onChanged }: { pieceI
       <>
         <span className="banner-mark">♩</span>
         <div>
-          <b>Quick guide</b> <span className="muted">· a fast, rough guide built on this computer from the notes, with no AI.</span>
+          <b>Quick guide</b> <span className="muted">· a fast, rough guide built on this device from the notes, with no AI.</span>
           {g.status === 'failed' && <div className="error-text small">The Full AI course could not be built: {g.error}</div>}
           {!g.claude_available && (
-            <div className="small faint">For the Full AI course, install Claude Code and sign in, then restart Pianalytics.</div>
+            <div className="small faint">
+              {IN_APP ? 'The Full AI course needs Claude Code, which runs on a computer.' : 'For the Full AI course, install Claude Code and sign in, then restart Pianalytics.'}
+            </div>
           )}
         </div>
         {g.claude_available && (

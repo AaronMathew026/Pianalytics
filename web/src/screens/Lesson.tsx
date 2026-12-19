@@ -12,6 +12,7 @@ import { PathPicker } from '../course/PathPicker';
 import { fmtPercent, noteName } from '../format';
 import { continueSection, handsInFor, loadCourse, modeFor, offeredMode, sectionMode, sectionSteps, type Course } from '../learn/course';
 import { ComputerKeys, KEYS_SPAN, PlaySocket, SOURCE_LABEL, type Source } from '../learn/input';
+import { IN_APP } from '../platform';
 import { barsWord, handsWord, lessonProgress, resumeIndex, stepLabel, type Step } from '../learn/steps';
 import { WaitSession } from '../learn/wait';
 import { learnHref, navigate, pieceHref, playHref } from '../router';
@@ -162,6 +163,14 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
     };
   }, [keys, socket, source]);
 
+  // on a phone the card above pushes the keys off the screen: bring the play bar and the keys into view
+  const playing = !choosing && (step.kind === 'notes' || step.kind === 'time');
+  useEffect(() => {
+    if (!playing || !window.matchMedia('(max-width: 640px)').matches) return;
+    const t = window.setTimeout(() => canvasRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 150);
+    return () => window.clearTimeout(t);
+  }, [playing, step.id]);
+
   // note by note on the USB piano: the server listens to the port and forwards every note
   const listening = source === 'midi' && !choosing && step.kind === 'notes';
   useEffect(() => {
@@ -172,28 +181,32 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
     }
   }, [listening, port, socket]);
 
-  // clicks on the drawn keys play them (computer keyboard input)
+  // clicks and taps on the drawn keys play them (computer keyboard input); each finger is its own key, for chords
   useEffect(() => {
     const c = canvasRef.current;
     if (!c || !transport) return;
-    let held: number | null = null;
+    const held = new Map<number, number>(); // pointer id -> pitch
     const down = (e: PointerEvent) => {
       if (source !== 'virtual') return;
       const p = transport.stage.pitchAt(e.clientX, e.clientY);
       if (p !== null) {
-        held = p;
+        held.set(e.pointerId, p);
         sink.current?.('on', p, 80);
       }
     };
-    const up = () => {
-      if (held !== null) sink.current?.('off', held, 0);
-      held = null;
+    const up = (e: PointerEvent) => {
+      const p = held.get(e.pointerId);
+      if (p === undefined) return;
+      held.delete(e.pointerId);
+      sink.current?.('off', p, 0);
     };
     c.addEventListener('pointerdown', down);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
     return () => {
       c.removeEventListener('pointerdown', down);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
     };
   }, [transport, source]);
 
@@ -894,7 +907,7 @@ function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: Step; on
             {ctx.source === 'virtual' && (
               <span className="faint">
                 {' '}
-                · keys A–; play {keysRange} (Z / X move an octave), or click the keys
+                {IN_APP ? '· tap the lit keys' : `· keys A–; play ${keysRange} (Z / X move an octave), or click the keys`}
               </span>
             )}
           </span>
@@ -1136,7 +1149,7 @@ function TimeStep({ ctx, step, onResult, onNext }: { ctx: Ctx; step: Step; onRes
             <span className="muted">Paused · notes played now are not counted</span>
           ) : phase === 'running' ? (
             <>
-              <span className="dot live" /> {ctx.source === 'midi' ? 'Listening to your piano' : ctx.source === 'simulator' ? 'The simulated pianist is playing' : 'Play with keys A–; or click the keys'}
+              <span className="dot live" /> {ctx.source === 'midi' ? 'Listening to your piano' : ctx.source === 'simulator' ? 'The simulated pianist is playing' : IN_APP ? 'Tap the keys as the notes reach the line' : 'Play with keys A–; or click the keys'}
             </>
           ) : phase === 'starting' ? (
             'Starting…'

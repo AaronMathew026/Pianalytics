@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type BuildChoice, type ClaudeInfo, type UploadResult } from '../api';
+import { IN_APP } from '../platform';
 import { navigate, pieceHref } from '../router';
 import { Modal, toast } from '../ui';
 import { CourseModelFields, FullCourseSteps, initialModels, trimModels } from './CourseModels';
@@ -82,7 +83,13 @@ export function UploadDialog({ files, onClose, onDone }: { files: File[] | null;
           <FullCourseSteps />
           {unavailable ? (
             <span className="small error-text">
-              Claude Code was not found on this computer. Install it and sign in (<code>claude</code> in a terminal), then restart Pianalytics.
+              {IN_APP ? (
+                <>The Full AI course needs Claude Code, which runs on a computer. On this phone or tablet, courses use the quick guide.</>
+              ) : (
+                <>
+                  Claude Code was not found on this computer. Install it and sign in (<code>claude</code> in a terminal), then restart Pianalytics.
+                </>
+              )}
             </span>
           ) : (
             <span className="small faint">
@@ -97,7 +104,7 @@ export function UploadDialog({ files, onClose, onDone }: { files: File[] | null;
             <span className="badge">Fast · no AI</span>
           </span>
           <span className="small muted">
-            A fast, rough guide built on this computer from the notes themselves: sections, the hard bars and why, mini-sections and drills. No
+            A fast, rough guide built on this device from the notes themselves: sections, the hard bars and why, mini-sections and drills. No
             generation and no cost.
           </span>
           <span className="small faint">You can build the Full AI course later from the piece's course page.</span>
