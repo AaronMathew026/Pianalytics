@@ -7,7 +7,9 @@
   library: `sudo apt install libasound2t64` (Ubuntu 24.04 and later; `libasound2` on older releases).
 - A Chromium-based browser or Firefox. Development and all measurements used Microsoft Edge.
 - Optional: the [Claude Code](https://claude.com/claude-code) CLI, signed in, for Claude-written guides.
-- For development: Node 18+ (JS unit tests); Playwright (evidence scripts only).
+- Node.js 20.19+ or 22.12+ (npm) to build the web UI (React + TypeScript + Vite). `run.sh` builds it on
+  every start.
+- For development: Playwright (evidence scripts only).
 
 ## Run
 
@@ -20,8 +22,9 @@ By hand:
 
 ```sh
 uv venv --python 3.11 .venv            # or: python3.11 -m venv .venv
-uv pip install --python .venv -e ".[midi,dev]"
-.venv/bin/python -m uvicorn --factory pianalytics.server:create_app --port 8000
+uv pip install --python .venv -e "./server[midi,dev]"
+(cd web && npm ci && npm run build)    # the UI is served from web/dist
+cd server && ../.venv/bin/python -m uvicorn --factory pianalytics.server:create_app --port 8000
 ```
 
 ### Settings (environment variables)
@@ -59,29 +62,28 @@ are ignored for scoring.
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest              # Python: 120 tests
-node --test "web/js/*.test.mjs"         # JS: 6 tests (pass the glob in quotes; a directory does not work)
+cd server && ../.venv/bin/python -m pytest     # Python: 169 tests
+cd web && npm test                             # TypeScript (vitest): 35 tests
+cd web && npm run typecheck                    # tsc, strict
 ```
 
 Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 120 tests | Windows 11, Python 3.11.16 | 120 passed |
-| pytest, 120 tests | Linux (Ubuntu 26.04 under WSL2, kernel 6.18), Python 3.11.16 | 120 passed |
-| node --test, 6 tests | Windows 11, Node 24 | 6 passed |
-| node --test | Linux | not run (no Node in that WSL distro) |
+| pytest, 169 tests | Linux, Python 3.11 | 169 passed |
+| vitest, 35 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
-`tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
+`server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
 fake runner. The test suite never calls the real CLI and costs nothing.
 
 Evidence scripts (need `pip install playwright` and a Chromium-based browser; each starts its own server
 on a temporary data folder):
 
 ```sh
-python scripts/capture_visualiser.py --full   # screenshots, replay recording, frame timing of the 5-min piece
-python scripts/measure_live_latency.py        # input-to-frame latency of the live loop
-python scripts/capture_teaching.py            # the teaching loop: plan, hints, demo, recap
+python server/scripts/capture_visualiser.py --full   # screenshots, replay recording, frame timing of the 5-min piece
+python server/scripts/measure_live_latency.py        # input-to-frame latency of the live loop
+python server/scripts/capture_teaching.py            # the teaching loop: plan, hints, demo, recap
 ```
 
 Their output, with notes on how to read it, is in [docs/evidence](docs/evidence/README.md).
@@ -91,7 +93,7 @@ Their output, with notes on how to read it, is in [docs/evidence](docs/evidence/
 ```
 MIDI file ──► score.py (bars, hands, key, tempo map) ──► analysis.py (rule-based guide) ─┐
                                                        └► claude -p (background, optional) ─┴► guide.json
-note source ─► playws.py ─► live.py ─► aligner.py ─► judgement ──WebSocket──► visualiser.js
+note source ─► playws.py ─► live.py ─► aligner.py ─► judgement ──WebSocket──► viz/visualiser.ts
 (MIDI, virtual,     (event loop, 5 ms ticker;               └► takes.py (saved take) ─► teaching.py
  simulator)          blocking work in a thread pool)                  (coach, mastery, plan, recap)
 ```
@@ -109,6 +111,13 @@ note source ─► playws.py ─► live.py ─► aligner.py ─► judgement �
   for no measurable gain.
 - **Teaching rules** (`mastery.py`, `coach.py`, `planner.py`, `recap.py`) are pure functions of the guide
   and the attempt history, with the date injected; `teaching.py` wires them to storage.
+- **Lessons.** The guide splits each section into mini-sections of 1 to 4 bars (`Chunk`: Claude writes
+  them, or `analysis.split_chunks` picks them, a bar on its own where one bar is much harder than the rest).
+  The web app turns a section, the learner's chosen path and the section's tempo rung into steps
+  (`web/src/learn/steps.ts`). **Note-by-note** steps run in the browser (`learn/wait.ts`): the WebSocket's
+  `listen` message forwards raw notes from the piano with no scoring, and gives the port back when a take
+  starts. **In-time** steps are ordinary scored takes of a bar range. Where you are in each section, and
+  the path you chose, are kept per piece (`lessons` table; `GET/PUT/POST /api/pieces/{id}/lesson...`).
 
 The thresholds are starting values from the design note, meant to be tuned on the real piano:
 `pianalytics/mastery.py` (`Thresholds`: 95% notes, tempo within 8%, timing within 8% of a beat, 2 clean
@@ -116,7 +125,11 @@ days; reviews after 1, 3, 7 days) and `pianalytics/aligner.py` (`AlignerConfig`:
 
 ## Claude Code runs
 
-When a piece is imported, the rule-based guide is written at once and one background job runs:
+A guide is written by Claude only when you ask: choose **Claude Code writes the course** in the upload
+dialog (`POST /api/pieces?build=claude&model=...`), or press the button on a course page
+(`POST /api/pieces/{id}/guide/regenerate` with `{"force": true, "model": ...}`). An upload with no choice
+(`build` left out) asks Claude only if the "write guides" role is on in Settings. `GET /api/claude` says
+whether the CLI was found. The quick guide is always written at once, and one background job runs:
 
 ```sh
 claude -p --output-format json --tools "" --no-session-persistence --json-schema '<guide schema>' < prompt
@@ -143,8 +156,10 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or `PIANALYTICS_CLAUDE_M
 | MIDI file parsing, guide schema, aligner, simulator, teaching rules, storage, API, WebSocket loop | Unit and integration tests, Windows and Linux. |
 | Visualiser at 60 fps with the 5-minute piece | Measured in headless Edge: draw time p99 0.4 ms per frame. **Not** measured in a visible window on a vsync-locked display, and both whole-piece runs had other heavy load on the machine (see docs/evidence). |
 | Live input to visualiser under 20 ms | Measured with the simulator and the virtual keyboard: p95 4.6-7.6 ms in the first measurement (machine load not recorded); p95 13-16 ms with a game running, with a few notes over 20 ms. **The USB and driver part of a real MIDI path is not included.** |
+| Lesson flow in the browser (upload choice, course page, path choice, note-by-note, in-time takes, section done, player, replay, back buttons, phone width) | Driven end to end in headless Chromium with the simulated pianist and the virtual keyboard; no console errors. Claude was replaced by a stub binary during those runs, so no real Claude run happened for the new upload flow. |
+| Note-by-note listening on a real piano (`listen` over USB MIDI) | **Not tested on hardware.** Tested with a fake MIDI port (`tests/test_live.py`). |
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
 | Claude-written guides | Four real runs happened during development (all produced valid guides). The integration's code paths are tested with a fake runner. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
-| Browsers other than Edge | Not tried. |
+| Browsers other than Edge and headless Chromium | Not tried. |
