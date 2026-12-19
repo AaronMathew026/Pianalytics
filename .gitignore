@@ -14,3 +14,7 @@ data/
 node_modules/
 web/dist/
 *.tsbuildinfo
+# packaging outputs (PyInstaller, Inno Setup, setuptools)
+build/
+/dist/
+packaging/windows/version_info.txt

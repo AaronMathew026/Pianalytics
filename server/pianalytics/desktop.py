@@ -1,0 +1,185 @@
+"""Pianalytics as a desktop app: the Windows installer starts this.
+
+It runs the server on a free local port, keeps your data in your user folder, and opens the app in its own
+window (Microsoft Edge or Chrome in app mode, which every Windows 10 and 11 PC has). Closing the window
+stops the server. Starting the app again while it is open just opens another window on the running server.
+
+    Pianalytics.exe              open the app
+    Pianalytics.exe --browser    open it in the default browser instead (stop it from the tray-less console)
+    Pianalytics.exe --smoke      start, check that the API and the page answer, stop (used by the build)
+
+Data lives in %LOCALAPPDATA%\\Pianalytics on Windows (~/Library/Application Support/Pianalytics on macOS,
+$XDG_DATA_HOME/pianalytics on Linux); PIANALYTICS_DATA overrides it. A log is kept there in desktop.log.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+APP = "Pianalytics"
+
+
+def data_dir() -> Path:
+    if os.environ.get("PIANALYTICS_DATA"):
+        return Path(os.environ["PIANALYTICS_DATA"])
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / APP
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / APP.lower()
+
+
+def bundle_dir() -> Path:
+    """Where the bundled web app lives: next to the frozen exe's files, or the repository when run from source."""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parents[2]
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def answers(url: str, timeout: float = 1.0) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def browser_command(url: str, profile: Path) -> list[str] | None:
+    """Edge or Chrome in app mode (a window with no tabs or address bar), with a profile of its own."""
+    candidates: list[str] = []
+    if sys.platform == "win32":
+        for base in filter(None, (os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES"), os.environ.get("LOCALAPPDATA"))):
+            candidates += [str(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"),
+                           str(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")]
+    elif sys.platform == "darwin":
+        candidates += ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    else:
+        candidates += [shutil.which(n) or "" for n in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser")]
+    exe = next((c for c in candidates if c and Path(c).exists()), None)
+    if exe is None:
+        return None
+    return [exe, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+            "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required", "--window-size=1280,860"]
+
+
+def redirect_output(log: Path) -> None:
+    """A windowed exe has no console: send output to the log, so the server's logging has somewhere to go."""
+    if sys.stdout is None or sys.stderr is None:
+        f = open(log, "a", buffering=1, encoding="utf-8")  # noqa: SIM115 (kept open for the process)
+        sys.stdout = sys.stdout or f
+        sys.stderr = sys.stderr or f
+
+
+def first_run(data: Path) -> None:
+    """Put a short practice piece in the library the first time, so there is something to try at once."""
+    marker = data / ".welcomed"
+    if marker.exists():
+        return
+    from .midigen import generate_test_piece
+    from .store import DB_NAME, Store
+    store = Store(data / DB_NAME)
+    if not store.pieces():
+        midi, _ = generate_test_piece(minutes=1.0, bpm=96)
+        store.import_piece(midi, "practice-study.mid", title="Practice study (sample)")
+    marker.write_text("1", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog=APP)
+    ap.add_argument("--browser", action="store_true", help="open in the default browser")
+    ap.add_argument("--smoke", action="store_true", help="start, check the API and the page, stop")
+    ap.add_argument("--port", type=int, default=0)
+    args = ap.parse_args(argv)
+
+    data = data_dir()
+    data.mkdir(parents=True, exist_ok=True)
+    redirect_output(data / "desktop.log")
+    print(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')} {APP} starting; data in {data}", flush=True)
+
+    # Already open? Then open another window on the running server and leave.
+    state = data / "desktop.json"
+    if not args.smoke and state.exists():
+        try:
+            url = json.loads(state.read_text(encoding="utf-8"))["url"]
+            if answers(url + "api/settings"):
+                cmd = browser_command(url, data / "window")
+                subprocess.Popen(cmd) if cmd and not args.browser else webbrowser.open(url)
+                return 0
+        except (OSError, ValueError, KeyError):
+            pass
+
+    os.environ["PIANALYTICS_DATA"] = str(data)
+    web = bundle_dir() / "web" / "dist"
+    if (web / "index.html").exists():
+        os.environ.setdefault("PIANALYTICS_WEB", str(web))
+
+    import uvicorn
+
+    from .server import create_app
+
+    first_run(data)
+    port = args.port or free_port()
+    url = f"http://127.0.0.1:{port}/"
+    server = uvicorn.Server(uvicorn.Config(create_app(data), host="127.0.0.1", port=port, log_level="warning",
+                                           ws="websockets-sansio", http="h11", loop="asyncio", lifespan="on"))
+    thread = threading.Thread(target=server.run, name="pianalytics-server", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            print("the server did not start", flush=True)
+            return 1
+        time.sleep(0.05)
+    print(f"serving {url}", flush=True)
+
+    if args.smoke:
+        ok = answers(url + "api/pieces", 5) and answers(url, 5)
+        with urllib.request.urlopen(url, timeout=5) as r:
+            page = r.read().decode("utf-8", "replace")
+        ok = ok and "<div id=\"root\">" in page
+        from websockets.sync.client import connect
+        with connect(f"ws://127.0.0.1:{port}/ws/play", open_timeout=5) as ws:  # the live play socket
+            ws.send(json.dumps({"type": "ping", "client": 1.0}))
+            ok = ok and json.loads(ws.recv(timeout=5)).get("type") == "pong"
+        print("smoke test", "passed" if ok else "FAILED", flush=True)
+        server.should_exit = True
+        thread.join(10)
+        return 0 if ok else 1
+
+    state.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+    try:
+        cmd = None if args.browser else browser_command(url, data / "window")
+        if cmd:
+            subprocess.run(cmd, check=False)  # returns when the window is closed
+        else:
+            webbrowser.open(url)
+            thread.join()  # until the process is ended
+    finally:
+        server.should_exit = True
+        thread.join(10)
+        try:
+            state.unlink()
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

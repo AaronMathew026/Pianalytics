@@ -22,7 +22,9 @@ from .teaching import Teacher
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # the built React app (web/dist); until it exists, the previous vanilla UI
-WEB_DIR = next((d for d in (REPO_ROOT / "web" / "dist", REPO_ROOT / "legacy-web") if (d / "index.html").exists()), REPO_ROOT / "web" / "dist")
+# (the desktop app points PIANALYTICS_WEB at the copy bundled with it)
+WEB_DIR = (Path(os.environ["PIANALYTICS_WEB"]) if os.environ.get("PIANALYTICS_WEB") else
+           next((d for d in (REPO_ROOT / "web" / "dist", REPO_ROOT / "legacy-web") if (d / "index.html").exists()), REPO_ROOT / "web" / "dist"))
 DEFAULT_DATA = Path(os.environ.get("PIANALYTICS_DATA", REPO_ROOT / "data"))
 
 
