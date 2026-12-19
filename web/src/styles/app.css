@@ -864,6 +864,35 @@ select.input.small {
   box-shadow: 0 0 0 1px var(--brass);
 }
 
+/* the Full AI course: its two steps, and a model for each */
+.course-steps {
+  margin: 2px 0 4px;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  color: var(--text-muted);
+  text-align: left;
+}
+.course-steps b {
+  color: var(--text);
+  font-weight: 600;
+}
+.model-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+  margin-top: 18px;
+}
+.model-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .model-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---- Library cards ---------------------------------------------------------------------------------- */
 .pc-grid {
   display: grid;
@@ -929,17 +958,6 @@ select.input.small {
 .banner-mark.sage {
   background: var(--sage-soft);
   color: var(--sage);
-}
-.path-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  margin-top: 12px;
-  padding: 12px 18px;
-  border-radius: var(--radius);
-  border: 1px dashed var(--hairline);
-  font-size: 14px;
 }
 .section-list {
   display: grid;
@@ -1010,6 +1028,15 @@ select.input.small {
 .sc-body {
   border-top: 1px solid var(--hairline);
   padding: 8px 18px 16px 70px;
+}
+.sc-mode {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed var(--hairline);
 }
 .step-list {
   list-style: none;

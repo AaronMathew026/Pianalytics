@@ -2,18 +2,22 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, type BuildChoice, type ClaudeInfo, type UploadResult } from '../api';
 import { navigate, pieceHref } from '../router';
 import { Modal, toast } from '../ui';
+import { CourseModelFields, FullCourseSteps, initialModels, trimModels } from './CourseModels';
 
-export const MODEL_SUGGESTIONS = ['sonnet', 'opus', 'haiku'];
+const NO_CLAUDE: ClaudeInfo = { available: false, planner: { enabled: false, model: null }, generator: { enabled: false, model: null } };
 
-/** After choosing MIDI files: how should the course be written? Claude Code, or the quick rule-based guide. */
+/**
+ * After choosing MIDI files, exactly two options: the Full AI course (Plan then Generate, by Claude Code) or the
+ * quick guide (fast and rough, no generation). How each section is then taught is chosen inside Learn.
+ */
 export function UploadDialog({ files, onClose, onDone }: { files: File[] | null; onClose: () => void; onDone: () => void }) {
   const [claude, setClaude] = useState<ClaudeInfo | null>(null);
-  const [choice, setChoice] = useState<BuildChoice>('claude');
-  const [model, setModel] = useState('');
+  const [choice, setChoice] = useState<BuildChoice>('full');
+  const [models, setModels] = useState(initialModels(null));
   const [busy, setBusy] = useState(false);
 
-  // The choices stay disabled until we know whether Claude Code is here, so the default (Claude when
-  // available) never overrides a choice the person already made.
+  // The choices stay disabled until we know whether Claude Code is here, so the default (the Full AI course
+  // when available) never overrides a choice the person already made.
   useEffect(() => {
     if (!files) return;
     setBusy(false);
@@ -23,10 +27,10 @@ export function UploadDialog({ files, onClose, onDone }: { files: File[] | null;
       (c) => {
         if (!live) return;
         setClaude(c);
-        setModel(c.model ?? '');
-        setChoice(c.available ? 'claude' : 'quick');
+        setModels(initialModels(c));
+        setChoice(c.available ? 'full' : 'quick');
       },
-      () => live && (setClaude({ available: false, role_enabled: false, model: null }), setChoice('quick')),
+      () => live && (setClaude(NO_CLAUDE), setChoice('quick')),
     );
     return () => {
       live = false;
@@ -39,7 +43,7 @@ export function UploadDialog({ files, onClose, onDone }: { files: File[] | null;
     const done: UploadResult[] = [];
     for (const f of files) {
       try {
-        const r = await api.upload(f, choice, choice === 'claude' ? model.trim() || undefined : undefined);
+        const r = await api.upload(f, choice, choice === 'full' ? trimModels(models) : {});
         done.push(r);
         toast(uploadMessage(r));
       } catch (e) {
@@ -61,67 +65,51 @@ export function UploadDialog({ files, onClose, onDone }: { files: File[] | null;
         {n > 1 ? `${n} files: ` : ''}
         <span className="truncate">{names}</span>
       </p>
-      <div className="choices" role="radiogroup" aria-label="How to write the course">
+      <div className="choices" role="radiogroup" aria-label="How to build the course">
         <button
           type="button"
           role="radio"
-          aria-checked={choice === 'claude'}
+          aria-checked={choice === 'full'}
           className="choice"
           disabled={claude === null || unavailable}
-          onClick={() => setChoice('claude')}
+          onClick={() => setChoice('full')}
         >
           <span className="choice-head">
-            <b>Claude Code writes the course</b>
-            {!unavailable && <span className="badge brass">Recommended</span>}
+            <b>Full AI course</b>
+            <span className="badge brass">Plan, then generate</span>
           </span>
-          <span className="small muted">
-            Claude reads every bar. It splits the piece at real phrase endings and names the hard spots and why they are hard. Then it writes
-            fingering, drills, and a tip for every mini-section. This takes a minute or two in the background. You can start on the quick guide
-            while you wait.
-          </span>
+          <span className="small muted">Claude Code builds the course in two steps, in the background:</span>
+          <FullCourseSteps />
           {unavailable ? (
             <span className="small error-text">
               Claude Code was not found on this computer. Install it and sign in (<code>claude</code> in a terminal), then restart Pianalytics.
             </span>
           ) : (
-            <span className="small faint">Billed to your Claude account. A short piece usually costs well under a dollar.</span>
+            <span className="small faint">
+              Takes a few minutes; the quick guide is ready meanwhile, so you can start at once. Billed to your Claude account: two runs, usually
+              well under a dollar for a short piece.
+            </span>
           )}
         </button>
         <button type="button" role="radio" aria-checked={choice === 'quick'} className="choice" disabled={claude === null} onClick={() => setChoice('quick')}>
           <span className="choice-head">
             <b>Quick guide</b>
-            <span className="badge">Instant · free</span>
+            <span className="badge">Fast · no AI</span>
           </span>
           <span className="small muted">
-            Built on this computer from the notes themselves: how dense each bar is, the runs, leaps and stretches. No AI and no cost. You can ask
-            Claude Code to rewrite it later from the course page.
+            A fast, rough guide built on this computer from the notes themselves: sections, the hard bars and why, mini-sections and drills. No
+            generation and no cost.
           </span>
+          <span className="small faint">You can build the Full AI course later from the piece's course page.</span>
         </button>
       </div>
-      {choice === 'claude' && !unavailable && (
-        <label className="field" style={{ marginTop: 16, maxWidth: 320 }}>
-          <span>Model</span>
-          <input
-            className="input"
-            list="model-suggestions"
-            placeholder="Claude Code's default"
-            value={model}
-            spellCheck={false}
-            onChange={(e) => setModel(e.target.value)}
-          />
-          <datalist id="model-suggestions">
-            {MODEL_SUGGESTIONS.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-        </label>
-      )}
+      {choice === 'full' && !unavailable && claude !== null && <CourseModelFields value={models} onChange={setModels} />}
       <div className="modal-actions">
         <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>
           Cancel
         </button>
         <button type="button" className="btn primary" onClick={build} disabled={busy || claude === null}>
-          {busy ? 'Importing…' : choice === 'claude' ? 'Import and ask Claude' : 'Import'}
+          {busy ? 'Importing…' : choice === 'full' ? 'Import and build the course' : 'Import with the quick guide'}
         </button>
       </div>
     </Modal>
@@ -130,8 +118,8 @@ export function UploadDialog({ files, onClose, onDone }: { files: File[] | null;
 
 function uploadMessage(r: UploadResult): string {
   const t = `"${r.piece.title}"`;
-  if (!r.created && r.claude !== 'queued') return `${t} is already in your library`;
-  if (r.claude === 'queued' || r.claude === 'already queued') return `Imported ${t}. Claude Code is writing its course`;
-  if (r.claude === 'unavailable') return `Imported ${t} with the quick guide (Claude Code is not available)`;
+  if (!r.created && r.course !== 'queued') return `${t} is already in your library`;
+  if (r.course === 'queued' || r.course === 'already queued') return `Imported ${t}. Claude Code is planning its course`;
+  if (r.course === 'unavailable') return `Imported ${t} with the quick guide (Claude Code is not available)`;
   return `Imported ${t}: ${r.sections} sections`;
 }

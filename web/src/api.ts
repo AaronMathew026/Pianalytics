@@ -61,7 +61,12 @@ export interface Generation {
   cost_usd: number | null;
   updated_at: string | null;
   model_role_enabled: boolean;
+  /** while a Full AI course is being written: which step is running */
+  step: 'plan' | 'generate' | null;
   routed_model: string | null;
+  routed_plan_model: string | null;
+  /** step 1 of the Full AI course (plan.json); null for a piece with only the quick guide */
+  plan: { status: GenStatus; generator: 'model' | 'fallback' | null; model: string | null; error: string | null; cost_usd: number | null; updated_at: string | null } | null;
   queued: boolean;
   claude_available: boolean;
 }
@@ -113,15 +118,21 @@ export interface UploadResult {
   piece: Piece;
   created: boolean;
   sections: number;
-  claude: 'queued' | 'already queued' | 'already written' | 'unavailable' | 'off' | null;
+  course: CourseQueued | null;
   generation: Generation;
 }
+export type CourseQueued = 'queued' | 'already queued' | 'already written' | 'unavailable' | 'off';
 export interface ClaudeInfo {
   available: boolean;
-  role_enabled: boolean;
-  model: string | null;
+  planner: { enabled: boolean; model: string | null };
+  generator: { enabled: boolean; model: string | null };
 }
-export type BuildChoice = 'claude' | 'quick';
+/** The upload dialog's two options: the Full AI course (Plan then Generate) or the quick guide (no generation). */
+export type BuildChoice = 'full' | 'quick';
+export interface CourseModels {
+  plan?: string;
+  generate?: string;
+}
 
 // score, guide and takes (Learn)
 export interface ScoreJson {
@@ -172,7 +183,7 @@ export interface GuideJson {
   sections: GuideSection[];
 }
 
-// lessons: how the person learns a piece, and where they are in each section
+// lessons: each section's teaching mode, and where the learner is in its steps
 export type LessonPath = 'guided' | 'chunks' | 'section' | 'notes';
 export interface LessonPrefs {
   path: LessonPath;
@@ -181,12 +192,15 @@ export interface LessonPrefs {
   tempo: 50 | 70 | 100;
 }
 export interface SectionLesson {
+  /** the section's teaching mode, chosen inside Learn; null until chosen */
+  mode: LessonPrefs | null;
   done: string[];
   at: string | null;
   updated_at: string | null;
 }
 export interface LessonState {
-  prefs: LessonPrefs | null;
+  /** the mode chosen most recently in any section: offered first for the next one */
+  last_mode: LessonPrefs | null;
   sections: Record<string, SectionLesson>;
 }
 export interface TakeResult {
@@ -251,18 +265,23 @@ export const api = {
   patchSettings: (patch: SettingsPatch) =>
     request<SettingsPayload>('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),
   midiPorts: () => request<MidiPorts>('/api/midi/ports'),
-  upload: (file: File, build?: BuildChoice, model?: string) => {
+  upload: (file: File, build?: BuildChoice, models: CourseModels = {}) => {
     const form = new FormData();
     form.append('file', file);
     const q = new URLSearchParams();
     if (build) q.set('build', build);
-    if (model) q.set('model', model);
+    if (build === 'full' && models.plan) q.set('plan_model', models.plan);
+    if (build === 'full' && models.generate) q.set('generate_model', models.generate);
     return request<UploadResult>(`/api/pieces${q.size ? `?${q}` : ''}`, { method: 'POST', body: form });
   },
   claude: () => request<ClaudeInfo>('/api/claude'),
   lesson: (id: string) => request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson`),
-  saveLessonPrefs: (id: string, prefs: LessonPrefs) =>
-    request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/prefs`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(prefs) }),
+  saveSectionMode: (id: string, sectionId: string, mode: LessonPrefs) =>
+    request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/sections/${encodeURIComponent(sectionId)}/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mode),
+    }),
   lessonProgress: (id: string, body: { section_id: string; at?: string; done?: string[]; reset?: boolean }) =>
     request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   piece: (id: string) => request<{ piece: Piece }>(`/api/pieces/${encodeURIComponent(id)}`),
@@ -272,11 +291,11 @@ export const api = {
   guide: (id: string) => request<{ guide: GuideJson; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/guide`),
   takes: (id: string) => request<{ takes: TakeSummaryRow[] }>(`/api/pieces/${encodeURIComponent(id)}/takes`),
   take: (id: string, takeId: string) => request<TakeRecord>(`/api/pieces/${encodeURIComponent(id)}/takes/${encodeURIComponent(takeId)}`),
-  /** Ask Claude Code to write (or rewrite) the course; runs whenever the CLI is available. */
-  writeWithClaude: (id: string, model?: string) =>
-    request<{ model: string }>(`/api/pieces/${encodeURIComponent(id)}/guide/regenerate`, {
+  /** Build (or rebuild) the Full AI course: Plan then Generate; runs whenever the CLI is available. */
+  buildFullCourse: (id: string, models: CourseModels = {}) =>
+    request<{ course: CourseQueued }>(`/api/pieces/${encodeURIComponent(id)}/guide/regenerate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force: true, model: model || null }),
+      body: JSON.stringify({ force: true, plan_model: models.plan || null, generate_model: models.generate || null }),
     }),
 };

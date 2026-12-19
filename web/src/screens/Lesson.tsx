@@ -10,16 +10,16 @@ import { api, type GuideSection, type LessonPrefs, type LessonState, type MidiPo
 import type { TimedNote } from '../audio/scheduler';
 import { PathPicker } from '../course/PathPicker';
 import { fmtPercent, noteName } from '../format';
-import { continueSection, handsInFor, loadCourse, sectionSteps, type Course } from '../learn/course';
+import { continueSection, handsInFor, loadCourse, modeFor, offeredMode, sectionMode, sectionSteps, type Course } from '../learn/course';
 import { ComputerKeys, KEYS_SPAN, PlaySocket, SOURCE_LABEL, type Source } from '../learn/input';
-import { barsWord, DEFAULT_PREFS, handsWord, lessonProgress, resumeIndex, stepLabel, type Step } from '../learn/steps';
+import { barsWord, handsWord, lessonProgress, resumeIndex, stepLabel, type Step } from '../learn/steps';
 import { WaitSession } from '../learn/wait';
 import { learnHref, navigate, pieceHref, playHref } from '../router';
 import { Empty, Kbd, LoadError, Segmented, toast, useLoad } from '../ui';
 import { barsToTimeline, pitchRange, toTimeline, type ScoreNote, type TimelineNote } from '../viz/layout';
 import { Transport } from '../viz/transport';
 import { AudioStatus } from './Play';
-import { PathDialog } from './Piece';
+import { barsTitle, ModeDialog } from './Piece';
 
 const TAKE_LEAD_IN = 2.0; // seconds of count-in before a take's first bar (the server's default too)
 const WAIT_LEAD_IN = 1.0;
@@ -93,18 +93,20 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
   const secIndex = guide.sections.indexOf(gs);
   const [progress, setProgress] = useState<SectionProgress | undefined>(() => entry.sections.find((s) => s.id === gs.id));
   const [lesson, setLesson] = useState<LessonState>(course.lesson);
-  const [choosing, setChoosing] = useState(course.lesson.prefs === null);
+  // each section has its own teaching mode, chosen the first time the section is opened
+  const [choosing, setChoosing] = useState(sectionMode(course.lesson, sectionId) === null);
   const [pathOpen, setPathOpen] = useState(false);
   const handsIn = useMemo(() => handsInFor(score), [score]);
+  const mode = modeFor(lesson, gs.id);
   // rebuilt only when what they depend on changes in value: saving progress returns new (equal) objects
-  const prefsKey = JSON.stringify(lesson.prefs);
+  const prefsKey = JSON.stringify(mode);
   const rungKey = `${progress?.status}:${progress?.rung}`;
   const steps = useMemo(
-    () => sectionSteps(gs, progress, lesson.prefs, handsIn),
+    () => sectionSteps(gs, progress, mode, handsIn),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [gs, rungKey, prefsKey, handsIn],
   );
-  const secLesson = lesson.sections[gs.id] ?? { done: [], at: null, updated_at: null };
+  const secLesson = lesson.sections[gs.id] ?? { mode: null, done: [], at: null, updated_at: null };
   const [stepId, setStepId] = useState<string>(() =>
     startStep && steps.some((s) => s.id === startStep) ? startStep : steps[resumeIndex(steps, secLesson.done, secLesson.at)].id,
   );
@@ -295,7 +297,7 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
           </div>
         </div>
         <InputPicker source={source} port={port} listen={listen} onChange={changeSource} />
-        <button type="button" className="btn ghost small icon" onClick={() => setPathOpen(true)} title="How you learn this piece" aria-label="Learning path settings">
+        <button type="button" className="btn ghost small icon" onClick={() => setPathOpen(true)} title="How you learn this section" aria-label="Teaching mode for this section">
           ⚙
         </button>
       </header>
@@ -303,6 +305,9 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
       {choosing && (
         <ChoosePath
           pieceId={piece.id}
+          section={gs}
+          initial={offeredMode(lesson)}
+          suggested={lesson.last_mode !== null}
           onChosen={(s) => {
             setLesson(s);
             setChoosing(false);
@@ -323,7 +328,7 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
       <div ref={slot('bottom')} hidden={choosing} />
 
       {ctx && !choosing && step.kind === 'intro' && (
-        <IntroStep key={step.id} ctx={ctx} steps={steps} done={secLesson.done} prefs={lesson.prefs ?? DEFAULT_PREFS} index={secIndex} count={guide.sections.length} onStart={() => (markDone('intro'), next())} />
+        <IntroStep key={step.id} ctx={ctx} steps={steps} done={secLesson.done} prefs={mode} index={secIndex} count={guide.sections.length} onStart={() => (markDone('intro'), next())} />
       )}
       {ctx && !choosing && step.kind === 'notes' && (
         <NotesStep
@@ -366,13 +371,7 @@ function Lesson({ course, sectionId, startStep }: { course: Course; sectionId: s
           }}
         />
       )}
-      <PathDialog
-        open={pathOpen}
-        pieceId={piece.id}
-        initial={lesson.prefs ?? DEFAULT_PREFS}
-        onClose={() => setPathOpen(false)}
-        onSaved={(p) => setLesson((l) => ({ ...l, prefs: p }))}
-      />
+      <ModeDialog open={pathOpen} pieceId={piece.id} section={gs} initial={mode} onClose={() => setPathOpen(false)} onSaved={setLesson} />
     </div>
   );
 }
@@ -381,14 +380,21 @@ function Portal({ el, children }: { el: HTMLElement | null; children: ReactNode 
   return el ? createPortal(children, el) : null;
 }
 
-/** First visit to a piece: choose how to learn it (changeable later with the ⚙ button or on the course page). */
-function ChoosePath({ pieceId, onChosen }: { pieceId: string; onChosen: (s: LessonState) => void }) {
-  const [prefs, setPrefs] = useState<LessonPrefs>(DEFAULT_PREFS);
+/** First visit to a section: choose its teaching mode (changeable later with the ⚙ button or on the course page). */
+function ChoosePath(props: {
+  pieceId: string;
+  section: GuideSection;
+  initial: LessonPrefs;
+  suggested: boolean;
+  onChosen: (s: LessonState) => void;
+}) {
+  const { pieceId, section, initial, suggested, onChosen } = props;
+  const [prefs, setPrefs] = useState<LessonPrefs>(initial);
   const [busy, setBusy] = useState(false);
   async function start() {
     setBusy(true);
     try {
-      onChosen(await api.saveLessonPrefs(pieceId, prefs));
+      onChosen(await api.saveSectionMode(pieceId, section.id, prefs));
     } catch (e) {
       toast(e instanceof Error ? e.message : 'could not save', true);
       setBusy(false);
@@ -406,10 +412,11 @@ function ChoosePath({ pieceId, onChosen }: { pieceId: string; onChosen: (s: Less
   });
   return (
     <div className="lesson-card pop-in">
-      <div className="lc-eyebrow">Before you start</div>
-      <h2>How do you want to learn this piece?</h2>
+      <div className="lc-eyebrow">Before you start · {barsTitle(section)}</div>
+      <h2>How do you want to learn this section?</h2>
       <p className="muted">
-        Every section is taught in small steps while Pianalytics listens to your piano. You can change this at any time with the ⚙ button.
+        Each section has its own teaching mode, taught in small steps while Pianalytics listens to your piano.{' '}
+        {suggested ? 'The one you chose last time is picked. ' : ''}You can change it at any time with the ⚙ button.
       </p>
       <PathPicker value={prefs} onChange={setPrefs} />
       <div className="lesson-actions">

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Generation, type GuideSection, type LessonPrefs, type SectionProgress, type TakeSummaryRow } from '../api';
+import { api, type ClaudeInfo, type Generation, type GuideSection, type LessonPrefs, type LessonState, type SectionProgress, type TakeSummaryRow } from '../api';
+import { CourseModelFields, FullCourseSteps, initialModels, trimModels } from '../course/CourseModels';
 import { describePrefs, PathPicker } from '../course/PathPicker';
-import { MODEL_SUGGESTIONS } from '../course/UploadDialog';
 import { fmtDuration, fmtPercent, fmtRelativeDay } from '../format';
-import { continueSection, handsInFor, loadCourse, reviewDue, sectionSteps, type Course } from '../learn/course';
-import { DEFAULT_PREFS, lessonProgress, stepLabel, type Step } from '../learn/steps';
+import { continueSection, handsInFor, loadCourse, modeFor, reviewDue, sectionMode, sectionSteps, type Course } from '../learn/course';
+import { lessonProgress, stepLabel, type Step } from '../learn/steps';
 import { learnHref, navigate, playHref } from '../router';
 import { BackButton, Difficulty, Empty, LoadError, Modal, SectionStrip, toast, useLoad, usePoll } from '../ui';
 
@@ -34,12 +34,11 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
   const { entry, guide, lesson, score, takes } = course;
   const { piece, sections, counts, generation } = entry;
   const handsIn = useMemo(() => handsInFor(score), [score]);
-  const prefs = lesson.prefs ?? DEFAULT_PREFS;
   const byId = new Map(sections.map((s) => [s.id, s]));
-  const stepsOf = (id: string) => sectionSteps(guide.sections.find((g) => g.id === id)!, byId.get(id), lesson.prefs, handsIn);
+  const stepsOf = (id: string) => sectionSteps(guide.sections.find((g) => g.id === id)!, byId.get(id), modeFor(lesson, id), handsIn);
   const next = continueSection(sections, lesson, stepsOf);
   const [open, setOpen] = useState<Set<string>>(() => new Set(next ? [next.id] : []));
-  const [pathOpen, setPathOpen] = useState(false);
+  const [modeOf, setModeOf] = useState<GuideSection | null>(null);
   const done = counts.mastered + counts.retained;
   const anyStarted = Object.keys(lesson.sections).length > 0;
 
@@ -85,16 +84,6 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
 
       <CourseBanner pieceId={piece.id} generation={generation} createdAt={guide.generator.created_at} onChanged={reload} />
 
-      <section className="path-row" aria-label="How you learn this piece">
-        <div>
-          <span className="small faint">How you learn this piece</span>
-          <div>{lesson.prefs ? describePrefs(prefs) : 'Not chosen yet: you will be asked when you start'}</div>
-        </div>
-        <button type="button" className="btn small" onClick={() => setPathOpen(true)}>
-          Change
-        </button>
-      </section>
-
       <div className="panel-head" style={{ marginTop: 28 }}>
         <h2>Sections</h2>
         <div style={{ flex: 1, maxWidth: 420 }}>
@@ -114,6 +103,8 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
               progress={p}
               steps={steps}
               done={lesson.sections[g.id]?.done ?? []}
+              mode={sectionMode(lesson, g.id)}
+              onChangeMode={() => setModeOf(g)}
               current={next?.id === g.id}
               open={open.has(g.id)}
               takes={takes.filter((t) => t.section_id === g.id)}
@@ -134,7 +125,14 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
           Delete this piece
         </button>
       </div>
-      <PathDialog open={pathOpen} pieceId={piece.id} initial={prefs} onClose={() => setPathOpen(false)} onSaved={reload} />
+      <ModeDialog
+        open={modeOf !== null}
+        pieceId={piece.id}
+        section={modeOf}
+        initial={modeOf ? modeFor(lesson, modeOf.id) : modeFor(lesson, '')}
+        onClose={() => setModeOf(null)}
+        onSaved={reload}
+      />
     </div>
   );
 }
@@ -146,12 +144,14 @@ function SectionCard(props: {
   progress: SectionProgress | undefined;
   steps: Step[];
   done: string[];
+  mode: LessonPrefs | null;
+  onChangeMode: () => void;
   current: boolean;
   open: boolean;
   takes: TakeSummaryRow[];
   onToggle: () => void;
 }) {
-  const { n, pieceId, guide: g, progress: p, steps, done, current, open, takes, onToggle } = props;
+  const { n, pieceId, guide: g, progress: p, steps, done, mode, onChangeMode, current, open, takes, onToggle } = props;
   const lp = lessonProgress(steps, done);
   const status = p?.status ?? 'locked';
   const mastered = status === 'mastered' || status === 'retained';
@@ -184,6 +184,15 @@ function SectionCard(props: {
       </div>
       {open && (
         <div className="sc-body">
+          <div className="sc-mode">
+            <span className="small">
+              <span className="faint">Teaching mode · </span>
+              {mode ? describePrefs(mode) : <span className="muted">not chosen yet: you choose it when you open this section</span>}
+            </span>
+            <button type="button" className="btn ghost small" onClick={onChangeMode}>
+              {mode ? 'Change' : 'Choose'}
+            </button>
+          </div>
           <ol className="step-list">
             {steps
               .filter((s) => s.kind !== 'done')
@@ -237,32 +246,44 @@ function statusLine(p: SectionProgress | undefined, due: boolean): string {
 function CourseBanner({ pieceId, generation: g, createdAt, onChanged }: { pieceId: string; generation: Generation; createdAt: string; onChanged: () => void }) {
   const [ask, setAsk] = useState(false);
   const busy = g.status === 'pending' || g.status === 'running';
+  const full = g.generator === 'model';
   let body;
   if (busy)
     body = (
       <>
         <span className="dot pulse" />
         <div>
-          <b>Claude Code is writing this course</b>
-          {g.routed_model ? ` with ${g.routed_model}` : ''}.{' '}
+          <b>
+            {g.status === 'pending'
+              ? 'The Full AI course is queued'
+              : g.step === 'plan'
+                ? 'Step 1 of 2: Claude Code is planning the course'
+                : 'Step 2 of 2: Claude Code is writing the course from its plan'}
+          </b>
+          {g.step === 'plan' && g.routed_plan_model ? ` with ${g.routed_plan_model}` : ''}
+          {g.step === 'generate' && g.routed_model ? ` with ${g.routed_model}` : ''}.{' '}
           <span className="muted">
-            The quick guide is ready, so you can start now. The sections may change when Claude's course arrives.
+            {full ? 'The current course stays in use until the new one arrives.' : 'The quick guide is ready, so you can start now. The sections may change when the full course arrives.'}
           </span>
         </div>
       </>
     );
-  else if (g.generator === 'model')
+  else if (full)
     body = (
       <>
         <span className="banner-mark sage">✓</span>
         <div>
-          <b>Written by Claude Code</b>
-          {g.model ? ` (${g.model})` : ''} · {fmtRelativeDay(createdAt)}
-          {g.status === 'failed' && <div className="error-text small">A later rewrite failed: {g.error}</div>}
+          <b>Full AI course</b>
+          <span className="muted">
+            {' '}
+            · {g.plan?.generator === 'model' ? `planned by ${g.plan.model ?? 'Claude'}, ` : 'rule-based plan, '}written by {g.model ?? 'Claude'} · {fmtRelativeDay(createdAt)}
+          </span>
+          {g.plan?.status === 'failed' && <div className="small faint">The planning step failed, so the course was written from the rule-based plan.</div>}
+          {g.status === 'failed' && <div className="error-text small">A later rebuild failed: {g.error}</div>}
         </div>
         {g.claude_available && (
           <button type="button" className="btn ghost small" onClick={() => setAsk(true)}>
-            Rewrite with Claude
+            Rebuild
           </button>
         )}
       </>
@@ -272,15 +293,15 @@ function CourseBanner({ pieceId, generation: g, createdAt, onChanged }: { pieceI
       <>
         <span className="banner-mark">♩</span>
         <div>
-          <b>Quick guide</b> <span className="muted">· built on this computer from the notes, without AI.</span>
-          {g.status === 'failed' && <div className="error-text small">Claude Code could not write it: {g.error}</div>}
+          <b>Quick guide</b> <span className="muted">· a fast, rough guide built on this computer from the notes, with no AI.</span>
+          {g.status === 'failed' && <div className="error-text small">The Full AI course could not be built: {g.error}</div>}
           {!g.claude_available && (
-            <div className="small faint">To have Claude Code write the course, install Claude Code and sign in, then restart Pianalytics.</div>
+            <div className="small faint">For the Full AI course, install Claude Code and sign in, then restart Pianalytics.</div>
           )}
         </div>
         {g.claude_available && (
           <button type="button" className="btn small primary" onClick={() => setAsk(true)}>
-            {g.status === 'failed' ? 'Try Claude again' : 'Ask Claude Code to write it'}
+            {g.status === 'failed' ? 'Try the Full AI course again' : 'Build the Full AI course'}
           </button>
         )}
       </>
@@ -290,19 +311,32 @@ function CourseBanner({ pieceId, generation: g, createdAt, onChanged }: { pieceI
       <div className={`course-banner${busy ? ' busy' : ''}`} role="status">
         {body}
       </div>
-      <ClaudeDialog open={ask} pieceId={pieceId} rewrite={g.generator === 'model'} onClose={() => setAsk(false)} onQueued={onChanged} />
+      <FullCourseDialog open={ask} pieceId={pieceId} rebuild={full} onClose={() => setAsk(false)} onQueued={onChanged} />
     </>
   );
 }
 
-function ClaudeDialog({ open, pieceId, rewrite, onClose, onQueued }: { open: boolean; pieceId: string; rewrite: boolean; onClose: () => void; onQueued: () => void }) {
-  const [model, setModel] = useState('');
+function FullCourseDialog({ open, pieceId, rebuild, onClose, onQueued }: { open: boolean; pieceId: string; rebuild: boolean; onClose: () => void; onQueued: () => void }) {
+  const [claude, setClaude] = useState<ClaudeInfo | null>(null);
+  const [models, setModels] = useState(initialModels(null));
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api.claude().then(
+      (c) => live && (setClaude(c), setModels(initialModels(c))),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [open]);
   async function go() {
     setBusy(true);
     try {
-      const r = await api.writeWithClaude(pieceId, model.trim() || undefined);
-      toast(r.model === 'queued' || r.model === 'already queued' ? 'Claude Code is writing the course' : 'Claude Code is not available', r.model === 'unavailable');
+      const r = await api.buildFullCourse(pieceId, trimModels(models));
+      const started = r.course === 'queued' || r.course === 'already queued';
+      toast(started ? 'Claude Code is planning the course' : 'Claude Code is not available', !started);
       onQueued();
       onClose();
     } catch (e) {
@@ -312,34 +346,36 @@ function ClaudeDialog({ open, pieceId, rewrite, onClose, onQueued }: { open: boo
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title={rewrite ? 'Rewrite the course with Claude Code' : 'Ask Claude Code to write the course'}>
-      <p className="muted">
-        Claude reads every bar. It splits the piece at real phrase endings and names the hard spots. It writes fingering and drills, plus a tip
-        for every mini-section. This takes a minute or two in the background, and you can keep practising meanwhile. The run is billed to your
-        Claude account. {rewrite ? '' : 'Your progress stays if the sections come out the same; if Claude splits the piece differently, the section progress starts again.'}
+    <Modal open={open} onClose={onClose} title={rebuild ? 'Rebuild the Full AI course' : 'Build the Full AI course'} wide>
+      <p className="muted" style={{ marginTop: 0 }}>Claude Code builds the course in two steps, in the background, while you keep practising:</p>
+      <FullCourseSteps />
+      <p className="small faint">
+        Two runs, billed to your Claude account. Your progress stays if the sections come out the same; if Claude splits the piece differently,
+        the section progress starts again.
       </p>
-      <label className="field" style={{ maxWidth: 320 }}>
-        <span>Model</span>
-        <input className="input" list="model-suggestions-2" placeholder="Claude Code's default" value={model} spellCheck={false} onChange={(e) => setModel(e.target.value)} />
-        <datalist id="model-suggestions-2">
-          {MODEL_SUGGESTIONS.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-      </label>
+      {claude && <CourseModelFields value={models} onChange={setModels} />}
       <div className="modal-actions">
         <button type="button" className="btn ghost" onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="btn primary" onClick={go} disabled={busy}>
-          {busy ? 'Starting…' : 'Ask Claude'}
+        <button type="button" className="btn primary" onClick={go} disabled={busy || !claude}>
+          {busy ? 'Starting…' : rebuild ? 'Rebuild the course' : 'Build the course'}
         </button>
       </div>
     </Modal>
   );
 }
 
-export function PathDialog({ open, pieceId, initial, onClose, onSaved }: { open: boolean; pieceId: string; initial: LessonPrefs; onClose: () => void; onSaved: (p: LessonPrefs) => void }) {
+/** Choose how one section is taught. */
+export function ModeDialog(props: {
+  open: boolean;
+  pieceId: string;
+  section: Pick<GuideSection, 'id' | 'first_bar' | 'last_bar'> | null;
+  initial: LessonPrefs;
+  onClose: () => void;
+  onSaved: (s: LessonState) => void;
+}) {
+  const { open, pieceId, section, initial, onClose, onSaved } = props;
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -347,10 +383,10 @@ export function PathDialog({ open, pieceId, initial, onClose, onSaved }: { open:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   async function save() {
+    if (!section) return;
     setBusy(true);
     try {
-      await api.saveLessonPrefs(pieceId, draft);
-      onSaved(draft);
+      onSaved(await api.saveSectionMode(pieceId, section.id, draft));
       onClose();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'could not save', true);
@@ -359,7 +395,11 @@ export function PathDialog({ open, pieceId, initial, onClose, onSaved }: { open:
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title="How do you want to learn this piece?" wide>
+    <Modal open={open} onClose={onClose} title={section ? `How do you want to learn ${barsTitle(section)}?` : 'Teaching mode'} wide>
+      <p className="small muted" style={{ marginTop: -4 }}>
+        This section only. Every section keeps its own teaching mode, so a hard passage can go note by note while an easy one goes straight to the
+        tempo ladder.
+      </p>
       {open && <PathPickerWithReset initial={initial} onChange={setDraft} />}
       <div className="modal-actions">
         <button type="button" className="btn ghost" onClick={onClose}>
@@ -372,6 +412,8 @@ export function PathDialog({ open, pieceId, initial, onClose, onSaved }: { open:
     </Modal>
   );
 }
+
+export const barsTitle = (s: { first_bar: number; last_bar: number }) => (s.first_bar === s.last_bar ? `bar ${s.first_bar}` : `bars ${s.first_bar}–${s.last_bar}`);
 
 /** Starts from `initial` each time it is mounted (the dialog mounts it on open). */
 function PathPickerWithReset({ initial, onChange }: { initial: LessonPrefs; onChange: (p: LessonPrefs) => void }) {

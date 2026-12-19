@@ -1,5 +1,5 @@
-"""Background Claude Code runs: one per imported piece (the guide) and one per weekly recap wording (redone
-only after new practice that week).
+"""Background Claude Code runs: a Full AI course (two runs: Plan, then Generate) when the person asks for one,
+and one per weekly recap wording (redone only after new practice that week).
 
 Never in the play loop. The app writes the rule-based guide first and only replaces it if Claude returns a
 guide that passes :func:`pianalytics.guide.validate_guide`; any failure (no ``claude`` binary, not logged in,
@@ -28,10 +28,12 @@ import tempfile
 from dataclasses import dataclass
 
 from .analysis import BarFeatures
+from .course_plan import CoursePlan
 from .guide import Guide
 from .score import Score
 from .theory import midi_note_to_name
 
+PLAN_TIMEOUT_S = 600
 GUIDE_TIMEOUT_S = 900
 RECAP_TIMEOUT_S = 240
 MAX_PROMPT_NOTES = 6000  # beyond this, bars are described by their features only
@@ -130,18 +132,82 @@ def _bar_line(score: Score, f: BarFeatures, notes_by_bar: dict, with_notes: bool
     return line
 
 
-def guide_prompt(score: Score, feats: list[BarFeatures], draft: Guide) -> str:
+def _bars_text(score: Score, feats: list[BarFeatures]) -> str:
     with_notes = len(score.notes) <= MAX_PROMPT_NOTES
     notes_by_bar: dict = {}
     for n in score.notes:
         notes_by_bar.setdefault((n.bar, n.hand), []).append(n)
-    bars = "\n".join(_bar_line(score, f, notes_by_bar, with_notes) for f in feats)
-    draft_json = json.dumps({"sections": [s.model_dump() for s in draft.sections],
-                             "hardest_bars": [h.model_dump() for h in draft.hardest_bars]}, separators=(",", ":"))
+    return "\n".join(_bar_line(score, f, notes_by_bar, with_notes) for f in feats)
+
+
+def _piece_line(score: Score) -> str:
+    return (f"Piece: \"{score.title}\", {score.key}, {score.time_signature}, {score.initial_bpm:.0f} bpm, {len(score.bars)} bars, "
+            f"{len(score.notes)} notes.\nHands were assigned by {score.hand_split}. Notes are written NAME+OCTAVE@beat-in-bar "
+            "(C4 = middle C).")
+
+
+# -- step 1: the plan -------------------------------------------------------------------------------------
+def plan_output_schema() -> dict:
+    """What the planner writes: the overview and the sections. Piece facts and generator are filled in by the app."""
+    full = copy.deepcopy(CoursePlan.model_json_schema())
+    return {
+        "type": "object",
+        "properties": {"overview": full["properties"]["overview"], "sections": full["properties"]["sections"]},
+        "required": ["overview", "sections"],
+        "additionalProperties": False,
+        "$defs": full["$defs"],
+    }
+
+
+def plan_prompt(score: Score, feats: list[BarFeatures], draft: CoursePlan) -> str:
+    draft_json = json.dumps({"overview": draft.overview, "sections": [s.model_dump() for s in draft.sections]},
+                            separators=(",", ":"))
+    return f"""You are a piano teacher planning a sectional course for one piece. This is step 1 of 2: decide the
+structure and the teaching approach. A second step writes the full guide from your plan. Output only the JSON object.
+
+{_piece_line(score)}
+
+Rules for the plan:
+- Split ALL bars 1..{len(score.bars)} into contiguous sections at phrase boundaries (cadences, held notes, texture changes).
+  Every section is 4 to 16 bars. Ids are s1, s2, ... in order.
+- Per section: a short title; a rationale (why it starts and ends there, and how it should be taught); difficulty 1-5
+  relative to this piece; focus: the one to three technical problems to teach (jumps, fast_run, polyrhythm, chords,
+  hand_coordination, repeated_notes, wide_stretch, tempo_change, syncopation, other); one to four drill outlines of
+  one line each; tempo_ladder exactly [50, 70, 100].
+- Per section, chunks: the mini-sections it is learnt in, 1 to 4 bars each, tiling the section exactly in order (the
+  first starts at the section's first bar, the last ends at its last bar), cut at sub-phrase boundaries, with a bar on
+  its own around the hardest spot. Each chunk has a focus: what the learner gets right in those bars.
+- overview: the teaching approach for the whole piece in two or three sentences.
+- Be specific to these notes; no generic advice.
+
+A rule-based analyser produced this draft plan. Improve it: better phrase boundaries, a real teaching order.
+{draft_json}
+
+Bars (measured features, then the notes):
+{_bars_text(score, feats)}
+"""
+
+
+# -- step 2: the guide ------------------------------------------------------------------------------------
+def guide_prompt(score: Score, feats: list[BarFeatures], draft: Guide, plan: CoursePlan | None = None) -> str:
+    """The Generate step. With a ``plan`` (step 1's output) the guide must keep its sections and mini-sections;
+    without one, the rule-based draft guide is offered to improve."""
+    if plan is not None:
+        plan_json = json.dumps({"overview": plan.overview, "sections": [s.model_dump() for s in plan.sections]},
+                               separators=(",", ":"))
+        source = f"""This is step 2 of 2. A planning step fixed the course's structure. Follow it exactly: the same sections
+(ids and bars) and the same chunks (bars) in the same order. Teach each section's focus problems, turn its drill
+outlines into drills, and write each chunk's tip from its focus.
+{plan_json}"""
+    else:
+        draft_json = json.dumps({"sections": [s.model_dump() for s in draft.sections],
+                                 "hardest_bars": [h.model_dump() for h in draft.hardest_bars]}, separators=(",", ":"))
+        source = f"""A rule-based analyser produced this draft. Improve it: better phrase boundaries, more precise problems,
+real fingering, chunk tips a teacher would give.
+{draft_json}"""
     return f"""You are a piano teacher writing a sectional learning guide for one piece. Output only the JSON object.
 
-Piece: "{score.title}", {score.key}, {score.time_signature}, {score.initial_bpm:.0f} bpm, {len(score.bars)} bars, {len(score.notes)} notes.
-Hands were assigned by {score.hand_split}. Notes are written NAME+OCTAVE@beat-in-bar (C4 = middle C).
+{_piece_line(score)}
 
 Rules for the guide:
 - Split ALL bars 1..{len(score.bars)} into contiguous sections at phrase boundaries (cadences, held notes, texture changes).
@@ -160,12 +226,10 @@ Rules for the guide:
 - hardest_bars: up to 8 bars, score 1.0 for the hardest, with short reasons.
 - Be specific to these notes; no generic advice. Problems, fingering and drills must lie inside their section.
 
-A rule-based analyser produced this draft. Improve it: better phrase boundaries, more precise problems, real fingering,
-chunk tips a teacher would give.
-{draft_json}
+{source}
 
 Bars (measured features, then the notes):
-{bars}
+{_bars_text(score, feats)}
 """
 
 

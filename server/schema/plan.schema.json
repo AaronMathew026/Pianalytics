@@ -1,0 +1,306 @@
+{
+  "$defs": {
+    "Generator": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "claude",
+            "fallback"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "model name when kind is claude",
+          "title": "Model"
+        },
+        "created_at": {
+          "description": "ISO-8601 timestamp",
+          "title": "Created At",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "e.g. why the fallback was used",
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "kind",
+        "created_at"
+      ],
+      "title": "Generator",
+      "type": "object"
+    },
+    "PieceInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "source_file": {
+          "description": "file name of the MIDI the guide was built from",
+          "title": "Source File",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "hash of the MIDI bytes; the guide cache key",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "key": {
+          "examples": [
+            "C major",
+            "F# minor"
+          ],
+          "title": "Key",
+          "type": "string"
+        },
+        "time_signature": {
+          "pattern": "^\\d+/\\d+$",
+          "title": "Time Signature",
+          "type": "string"
+        },
+        "tempo_bpm": {
+          "description": "written quarter-note tempo at the start: the 100% rung",
+          "exclusiveMinimum": 0,
+          "title": "Tempo Bpm",
+          "type": "number"
+        },
+        "bars": {
+          "minimum": 1,
+          "title": "Bars",
+          "type": "integer"
+        },
+        "duration_s": {
+          "exclusiveMinimum": 0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "note_count": {
+          "minimum": 1,
+          "title": "Note Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "source_file",
+        "sha256",
+        "key",
+        "time_signature",
+        "tempo_bpm",
+        "bars",
+        "duration_s",
+        "note_count"
+      ],
+      "title": "PieceInfo",
+      "type": "object"
+    },
+    "PlanChunk": {
+      "additionalProperties": false,
+      "description": "A mini-section of the plan: which bars, and what they are for. The guide adds the tip.",
+      "properties": {
+        "first_bar": {
+          "minimum": 1,
+          "title": "First Bar",
+          "type": "integer"
+        },
+        "last_bar": {
+          "minimum": 1,
+          "title": "Last Bar",
+          "type": "integer"
+        },
+        "focus": {
+          "description": "what the learner gets right in these bars",
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Focus",
+          "type": "string"
+        }
+      },
+      "required": [
+        "first_bar",
+        "last_bar",
+        "focus"
+      ],
+      "title": "PlanChunk",
+      "type": "object"
+    },
+    "PlanSection": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^s\\d+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "first_bar": {
+          "minimum": 1,
+          "title": "First Bar",
+          "type": "integer"
+        },
+        "last_bar": {
+          "minimum": 1,
+          "title": "Last Bar",
+          "type": "integer"
+        },
+        "title": {
+          "description": "what the section is, in a few words",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "why the section starts and ends here, and why it is taught this way",
+          "maxLength": 400,
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "difficulty": {
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Difficulty",
+          "type": "integer"
+        },
+        "focus": {
+          "description": "the technical problems to teach",
+          "items": {
+            "enum": [
+              "jumps",
+              "fast_run",
+              "polyrhythm",
+              "chords",
+              "hand_coordination",
+              "repeated_notes",
+              "wide_stretch",
+              "tempo_change",
+              "syncopation",
+              "other"
+            ],
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "title": "Focus",
+          "type": "array"
+        },
+        "drill_outlines": {
+          "description": "one line each; the guide turns them into drills",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Drill Outlines",
+          "type": "array"
+        },
+        "chunks": {
+          "description": "mini-sections of 1-4 bars tiling the section",
+          "items": {
+            "$ref": "#/$defs/PlanChunk"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Chunks",
+          "type": "array"
+        },
+        "tempo_ladder": {
+          "default": [
+            50,
+            70,
+            100
+          ],
+          "items": {
+            "enum": [
+              50,
+              70,
+              100
+            ],
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Tempo Ladder",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "first_bar",
+        "last_bar",
+        "title",
+        "rationale",
+        "difficulty",
+        "focus",
+        "drill_outlines",
+        "chunks"
+      ],
+      "title": "PlanSection",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "piece": {
+      "$ref": "#/$defs/PieceInfo"
+    },
+    "generator": {
+      "$ref": "#/$defs/Generator"
+    },
+    "overview": {
+      "description": "the teaching approach for the whole piece",
+      "maxLength": 600,
+      "minLength": 1,
+      "title": "Overview",
+      "type": "string"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/PlanSection"
+      },
+      "minItems": 1,
+      "title": "Sections",
+      "type": "array"
+    }
+  },
+  "required": [
+    "piece",
+    "generator",
+    "overview",
+    "sections"
+  ],
+  "title": "CoursePlan",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AaronMathew026/Pianalytics/schema/plan.schema.json",
+  "description": "Pianalytics course plan v1.0 (step 1 of the Full AI course). Cross-field rules (contiguous 4-16 bar sections covering every bar, mini-sections of 1-4 bars tiling their section) are enforced by pianalytics.course_plan.validate_plan."
+}

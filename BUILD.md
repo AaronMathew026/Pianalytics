@@ -62,8 +62,8 @@ are ignored for scoring.
 ## Tests
 
 ```sh
-cd server && ../.venv/bin/python -m pytest     # Python: 169 tests
-cd web && npm test                             # TypeScript (vitest): 35 tests
+cd server && ../.venv/bin/python -m pytest     # Python: 177 tests
+cd web && npm test                             # TypeScript (vitest): 36 tests
 cd web && npm run typecheck                    # tsc, strict
 ```
 
@@ -71,8 +71,8 @@ Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 169 tests | Linux, Python 3.11 | 169 passed |
-| vitest, 35 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
+| pytest, 177 tests | Linux, Python 3.11 | 177 passed |
+| vitest, 36 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
 fake runner. The test suite never calls the real CLI and costs nothing.
@@ -91,8 +91,9 @@ Their output, with notes on how to read it, is in [docs/evidence](docs/evidence/
 ## How it fits together
 
 ```
-MIDI file ──► score.py (bars, hands, key, tempo map) ──► analysis.py (rule-based guide) ─┐
-                                                       └► claude -p (background, optional) ─┴► guide.json
+MIDI file ──► score.py (bars, hands, key, tempo map) ──► analysis.py (quick guide) ───────────────────┐
+                                                       └► Full AI course (background, optional):          │
+                                                          claude -p Plan ─► plan.json ─► claude -p Generate ┴► guide.json
 note source ─► playws.py ─► live.py ─► aligner.py ─► judgement ──WebSocket──► viz/visualiser.ts
 (MIDI, virtual,     (event loop, 5 ms ticker;               └► takes.py (saved take) ─► teaching.py
  simulator)          blocking work in a thread pool)                  (coach, mastery, plan, recap)
@@ -116,8 +117,10 @@ note source ─► playws.py ─► live.py ─► aligner.py ─► judgement �
   The web app turns a section, the learner's chosen path and the section's tempo rung into steps
   (`web/src/learn/steps.ts`). **Note-by-note** steps run in the browser (`learn/wait.ts`): the WebSocket's
   `listen` message forwards raw notes from the piano with no scoring, and gives the port back when a take
-  starts. **In-time** steps are ordinary scored takes of a bar range. Where you are in each section, and
-  the path you chose, are kept per piece (`lessons` table; `GET/PUT/POST /api/pieces/{id}/lesson...`).
+  starts. **In-time** steps are ordinary scored takes of a bar range. Each section's teaching mode and where
+  you are in it are kept per piece (`lessons` table; `GET /api/pieces/{id}/lesson`,
+  `PUT .../lesson/sections/{section}/mode`, `POST .../lesson/progress`). States saved before modes were per
+  section are migrated on load: sections already started keep the mode they were being learnt in.
 
 The thresholds are starting values from the design note, meant to be tuned on the real piano:
 `pianalytics/mastery.py` (`Thresholds`: 95% notes, tempo within 8%, timing within 8% of a beat, 2 clean
@@ -125,29 +128,44 @@ days; reviews after 1, 3, 7 days) and `pianalytics/aligner.py` (`AlignerConfig`:
 
 ## Claude Code runs
 
-A guide is written by Claude only when you ask: choose **Claude Code writes the course** in the upload
-dialog (`POST /api/pieces?build=claude&model=...`), or press the button on a course page
-(`POST /api/pieces/{id}/guide/regenerate` with `{"force": true, "model": ...}`). An upload with no choice
-(`build` left out) asks Claude only if the "write guides" role is on in Settings. `GET /api/claude` says
-whether the CLI was found. The quick guide is always written at once, and one background job runs:
+A course is generated only when you ask: choose **Full AI course** in the upload dialog
+(`POST /api/pieces?build=full&plan_model=...&generate_model=...`), or press **Build the Full AI course** on a
+course page (`POST /api/pieces/{id}/guide/regenerate` with `{"force": true, "plan_model": ..., "generate_model": ...}`).
+**Quick guide** (`build=quick`) never runs a model. An upload with no choice (`build` left out) builds the
+course only if the generator role is on in Settings. `GET /api/claude` says whether the CLI was found and which
+models the planner and generator roles use. The quick guide is always written at once; a Full AI course is one
+background job with two runs, each:
 
 ```sh
-claude -p --output-format json --tools "" --no-session-persistence --json-schema '<guide schema>' < prompt
+claude -p --output-format json --tools "" --no-session-persistence [--model <model>] --json-schema '<schema>' < prompt
 ```
 
-from an empty temporary directory, with a 15-minute timeout. The prompt holds the piece's bar-by-bar note
-list, the analyser's measurements and its draft guide. If the answer fails validation it is retried once
-with the error; if that fails too, or the CLI is missing, not signed in or times out, the rule-based guide
-stays. The guide's status (`guide_status.json` next to it, also at `GET /api/pieces/{id}/guide`) records
-what happened; the Sections card says which generator wrote the guide and when Claude is still working. Only the structured answer, model name, cost and duration are read from the CLI's reply; the
-reply itself is never logged or stored, because it carries session metadata.
+from an empty temporary directory.
+
+1. **Plan** (`planner` role, 10-minute timeout). The prompt holds the piece's bar-by-bar note list, the
+   analyser's measurements and a rule-based draft plan. The answer must validate as `plan.json`
+   (`pianalytics/course_plan.py`, `server/schema/plan.schema.json`): 4 to 16 bar sections covering every bar,
+   each with a rationale, focus problems, drill outlines, mini-sections of 1 to 4 bars that tile it, and the
+   50/70/100 ladder. If it fails validation twice, or the run fails, a rule-based plan is used instead and the
+   plan's status records why. With no forced choice and the planner role off, the rule-based plan is used
+   without a run.
+2. **Generate** (`generator` role, 15-minute timeout). The prompt holds the same bars and the plan. The answer
+   must validate as `guide.json` **and** keep the plan's sections and mini-sections exactly. If it fails twice,
+   or the run fails, the quick guide stays.
+
+Each step is retried once with the validation error. Both files and their status (who wrote them, model, cost,
+error) are stored in SQLite (`plans` and `guides` tables), at `GET /api/pieces/{id}/course-plan` and
+`GET /api/pieces/{id}/guide`. The course page shows which step is running and who planned and wrote the course.
+Only the structured answer, model name, cost and duration are read from the CLI's reply. The reply itself is
+never logged or stored, because it carries session metadata.
 
 The weekly recap can ask Claude to reword the rule-based recap (4-minute timeout). That is cached per week
 and only redone after new practice.
 
-**Cost.** Each run is billed to the signed-in Claude account. During this build, guide runs on the CLI's
-default model cost between $0.09 and $1.30 each, for the small pieces the test suite generates; a long piece costs more.
-Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or `PIANALYTICS_CLAUDE_MODEL` to use a cheaper model.
+**Cost.** Each run is billed to the signed-in Claude account. Earlier one-step guide runs on the CLI's default
+model cost between $0.09 and $1.30 each for the small pieces the test suite generates; a Full AI course is two
+runs, and a long piece costs more. The two-step pipeline has not yet been run against the real CLI (see below).
+Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models per role in Settings.
 
 ## What has and has not been tested
 
@@ -156,10 +174,10 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or `PIANALYTICS_CLAUDE_M
 | MIDI file parsing, guide schema, aligner, simulator, teaching rules, storage, API, WebSocket loop | Unit and integration tests, Windows and Linux. |
 | Visualiser at 60 fps with the 5-minute piece | Measured in headless Edge: draw time p99 0.4 ms per frame. **Not** measured in a visible window on a vsync-locked display, and both whole-piece runs had other heavy load on the machine (see docs/evidence). |
 | Live input to visualiser under 20 ms | Measured with the simulator and the virtual keyboard: p95 4.6-7.6 ms in the first measurement (machine load not recorded); p95 13-16 ms with a game running, with a few notes over 20 ms. **The USB and driver part of a real MIDI path is not included.** |
-| Lesson flow in the browser (upload choice, course page, path choice, note-by-note, in-time takes, section done, player, replay, back buttons, phone width) | Driven end to end in headless Chromium with the simulated pianist and the virtual keyboard; no console errors. Claude was replaced by a stub binary during those runs, so no real Claude run happened for the new upload flow. |
+| Lesson flow in the browser (upload choice, Full AI course status through Plan and Generate, course page, per-section teaching modes, note-by-note, in-time takes, section done, player, replay, back buttons, phone width) | Driven end to end in headless Chromium with the simulated pianist and the virtual keyboard; no console errors. Claude was replaced by a stand-in during those runs (a stub binary, or an injected runner returning valid plan and guide answers), so no real Claude run happened for the new flow. |
 | Note-by-note listening on a real piano (`listen` over USB MIDI) | **Not tested on hardware.** Tested with a fake MIDI port (`tests/test_live.py`). |
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
-| Claude-written guides | Four real runs happened during development (all produced valid guides). The integration's code paths are tested with a fake runner. |
+| Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners, in pytest and in the browser (an injected stand-in that returns valid answers); **it has not been run against the real CLI**, so the quality of real plans and whether real guides keep to them is unverified. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
 | Browsers other than Edge and headless Chromium | Not tried. |

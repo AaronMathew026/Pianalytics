@@ -1,7 +1,9 @@
 """The teaching engine: glues the guide, the store and the pure rules together.
 
-* on import: write the rule-based guide at once; if the generator role is switched on in Settings, queue
-  one background model run for a better one (the rule-based guide stays if it fails);
+* on import: write the rule-based guide (the quick guide) at once. A Full AI course, asked for in the upload
+  dialog or on the course page (or on every import if the generator role is on in Settings), is two background
+  model runs: Plan (role planner, ``plan.json``) then Generate (role generator, ``guide.json`` written from the
+  plan). Each step falls back to rules: a rule-based plan if planning fails, the quick guide if generating fails;
 * after every live take: coach, apply the mastery gate (for a whole-section, both-hands run at a ladder
   tempo), score it, award XP, extend the streak, and store the take with all of that;
 * plan and recap on request; the recap's wording may be redone by one background model run per week.
@@ -17,8 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
 from .analysis import bar_features, bar_heat, build_fallback_guide
-from .claude_worker import (GUIDE_TIMEOUT_S, RECAP_SCHEMA, RECAP_TIMEOUT_S, ClaudeError, claude_binary, guide_output_schema,
-                            guide_prompt, recap_prompt, run_claude)
+from .claude_worker import (GUIDE_TIMEOUT_S, PLAN_TIMEOUT_S, RECAP_SCHEMA, RECAP_TIMEOUT_S, ClaudeError, claude_binary,
+                            guide_output_schema, guide_prompt, plan_output_schema, plan_prompt, recap_prompt, run_claude)
+from .course_plan import CoursePlan, PlanError, build_fallback_plan, check_guide_follows_plan, validate_plan
 from .coach import coach, update_streaks
 from .gamify import take_score, xp_for_take
 from .guide import Guide, GuideError, validate_guide
@@ -45,7 +48,8 @@ class Teacher:
         self._guide_lock = threading.RLock()  # first-guide creation: concurrent requests and the background job
         self._take_lock = threading.Lock()  # mastery and streak updates are read-modify-write
         self._queued: set[str] = set()
-        self._requested: dict[str, str | None] = {}  # piece -> model asked for by a queued or running guide run
+        self._requested: dict[str, dict] = {}  # piece -> {"plan": model, "generate": model} of a queued or running course
+        self._step: dict[str, str] = {}  # piece -> "plan" | "generate" while its course is being written
 
     # -- model routing -------------------------------------------------------------------------------------
     def _role(self, role: str):
@@ -79,7 +83,7 @@ class Teacher:
             self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="fallback", model=None)
             self._store_sections(piece_id, guide)
         if queue_model:
-            self.queue_model_guide(piece_id)
+            self.queue_course(piece_id)
         return guide
 
     def _store_sections(self, piece_id: str, guide: Guide) -> None:
@@ -88,22 +92,36 @@ class Teacher:
 
     def generation_status(self, piece_id: str) -> dict:
         row = self.store.guide(piece_id) or {}
+        plan = self.store.plan(piece_id)
         enabled, model = self._role("generator")
+        planner_on, planner_model = self._role("planner")
+        queued = piece_id in self._queued
+        req = self._requested.get(piece_id, {})
         return {"status": row.get("status", "pending"), "generator": row.get("generator"), "model": row.get("model"),
                 "error": row.get("error"), "cost_usd": row.get("cost_usd"), "updated_at": row.get("updated_at"),
-                "model_role_enabled": enabled, "queued": piece_id in self._queued,
-                "routed_model": self._requested.get(piece_id, model) if piece_id in self._queued else model,
+                "model_role_enabled": enabled, "queued": queued,
+                "step": self._step.get(piece_id) if queued else None,
+                "routed_model": req.get("generate", model) if queued else model,
+                "routed_plan_model": req.get("plan", planner_model) if queued else planner_model,
+                "plan": None if plan is None else {k: plan.get(k) for k in ("status", "generator", "model", "error", "cost_usd", "updated_at")},
                 "claude_available": self.claude_available()}
 
-    def queue_model_guide(self, piece_id: str, force: bool = False, model: str | None = None) -> str:
-        """Queue one background Claude Code run for the piece's guide.
+    def course_plan(self, piece_id: str) -> dict | None:
+        """The stored plan.json (step 1 of a Full AI course), or None if the piece only has the quick guide."""
+        row = self.store.plan(piece_id)
+        return None if row is None else row.get("content")
 
-        Without ``force`` it runs only if the generator role is switched on in Settings (imports do this). With
-        ``force`` (the person chose "Claude Code writes the course" for this piece) it runs whenever a CLI is
-        available, with ``model`` if given, else the generator role's model. Returns off | unavailable |
-        already queued | queued.
+    def queue_course(self, piece_id: str, force: bool = False, plan_model: str | None = None,
+                     generate_model: str | None = None) -> str:
+        """Queue a Full AI course for the piece: Plan, then Generate, in one background job.
+
+        Without ``force`` it runs only if the generator role is switched on in Settings (imports with no choice do
+        this), and the Plan step uses the model only if the planner role is on too. With ``force`` (the person chose
+        "Full AI course") both steps run whenever a CLI is available, each with the model given, else its role's.
+        Returns off | unavailable | already queued | queued.
         """
         enabled, routed = self._role("generator")
+        _, routed_plan = self._role("planner")
         if not enabled:
             if not force:
                 return "off"
@@ -113,30 +131,73 @@ class Teacher:
             if piece_id in self._queued:
                 return "already queued"
             self._queued.add(piece_id)
-        use = model or routed
-        self._requested[piece_id] = use
+        models = {"plan": plan_model or routed_plan, "generate": generate_model or routed}
+        self._requested[piece_id] = models
         self.store.set_guide(piece_id, "pending")
-        self._pool.submit(self._model_guide_job, piece_id, use)
+        self._pool.submit(self._course_job, piece_id, force, models["plan"], models["generate"])
         return "queued"
 
-    def _model_guide_job(self, piece_id: str, model: str | None = None) -> None:
+    def _plan_step(self, piece, score, feats, draft, model: str | None) -> tuple[CoursePlan | None, str | None, float | None]:
+        """Step 1. Returns (plan, error, cost); plan is None when the model failed twice or could not run."""
+        fallback = build_fallback_plan(draft)
+        prompt = plan_prompt(score, feats, fallback)
+        error = None
+        try:
+            for _ in range(2):  # one retry, told what was wrong
+                reply = self._call_model("planner", prompt if error is None else
+                                         prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
+                                         plan_output_schema(), PLAN_TIMEOUT_S, model=model)
+                data = {"schema_version": "1.0", "piece": draft.piece.model_dump(),
+                        "generator": {"kind": "claude", "model": reply.model, "created_at": _now(),
+                                      "notes": "headless claude -p, planner role"},
+                        **(reply.structured or {})}
+                try:
+                    return validate_plan(data, sha256=piece.sha256, bars=piece.bars), None, reply.cost_usd
+                except PlanError as exc:
+                    error = str(exc)[:1500]
+            return None, "the model's plan failed validation twice", None
+        except ClaudeError as exc:
+            return None, str(exc), None
+
+    def _course_job(self, piece_id: str, force: bool, plan_model: str | None, generate_model: str | None) -> None:
         try:
             self.store.set_guide(piece_id, "running")
             piece = self.store.piece(piece_id)
             score = self.store.score(piece_id)
+            feats = bar_features(score)
             draft = build_fallback_guide(score, piece.sha256, piece.source_file)
-            prompt = guide_prompt(score, bar_features(score), draft)
+
+            # step 1: Plan
+            self._step[piece_id] = "plan"
+            plan_with_model = force or self._role("planner")[0]
+            plan = None
+            if plan_with_model:
+                self.store.set_plan(piece_id, "running", generator="model", model=plan_model)
+                plan, error, cost = self._plan_step(piece, score, feats, draft, plan_model)
+                if plan is not None:
+                    self.store.set_plan(piece_id, "done", plan=plan.model_dump(mode="json"), generator="model",
+                                        model=plan.generator.model, cost_usd=cost)
+            if plan is None:
+                why = f"planning failed ({error}); using the rule-based plan" if plan_with_model else None
+                plan = build_fallback_plan(draft, notes=why or "the planner role is off; rule-based plan")
+                self.store.set_plan(piece_id, "failed" if why else "done", plan=plan.model_dump(mode="json"),
+                                    generator="fallback", model=None, error=why)
+
+            # step 2: Generate, from the plan
+            self._step[piece_id] = "generate"
+            prompt = guide_prompt(score, feats, draft, plan)
             error = None
             for _ in range(2):  # one retry, told what was wrong
                 reply = self._call_model("generator", prompt if error is None else
                                          prompt + f"\n\nYour previous answer was rejected: {error}\nFix it.",
-                                         guide_output_schema(), GUIDE_TIMEOUT_S, model=model)
+                                         guide_output_schema(), GUIDE_TIMEOUT_S, model=generate_model)
                 data = {"schema_version": "1.0", "piece": draft.piece.model_dump(),
                         "generator": {"kind": "claude", "model": reply.model, "created_at": _now(),
-                                      "notes": "headless claude -p, generator role"},
+                                      "notes": f"headless claude -p: plan ({plan.generator.kind}), then generate"},
                         **(reply.structured or {})}
                 try:
                     guide = validate_guide(data, sha256=piece.sha256, bars=piece.bars)
+                    check_guide_follows_plan(guide, plan)
                 except GuideError as exc:
                     error = str(exc)[:1500]
                     continue
@@ -145,16 +206,17 @@ class Teacher:
                                          model=reply.model, cost_usd=reply.cost_usd)
                     self._store_sections(piece_id, guide)
                 return
-            self.store.set_guide(piece_id, "failed", error="the model's guide failed validation twice; keeping the rule-based guide")
+            self.store.set_guide(piece_id, "failed", error="the model's guide failed validation twice; keeping the quick guide")
         except ClaudeError as exc:
-            self.store.set_guide(piece_id, "failed", error=f"{exc}; keeping the rule-based guide")
+            self.store.set_guide(piece_id, "failed", error=f"{exc}; keeping the quick guide")
         except Exception as exc:  # never let a background job take the app down
-            log.exception("model guide job failed")
-            self.store.set_guide(piece_id, "failed", error=f"{type(exc).__name__}; keeping the rule-based guide")
+            log.exception("course job failed")
+            self.store.set_guide(piece_id, "failed", error=f"{type(exc).__name__}; keeping the quick guide")
         finally:
             with self._lock:
                 self._queued.discard(piece_id)
                 self._requested.pop(piece_id, None)
+                self._step.pop(piece_id, None)
 
     # -- section states ------------------------------------------------------------------------------------
     def states(self, piece_id: str, guide: Guide | None = None):

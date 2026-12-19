@@ -30,11 +30,13 @@ export function weekdayInitial(isoDay: string): string {
 
 /** One line on where a course came from and what the background generation is doing. */
 export function generationLabel(g: Generation): { text: string; tone: 'brass' | 'sage' | 'coral' | 'plain'; busy: boolean } {
-  const who = g.generator === 'model' ? `written by ${g.model ?? 'a model'}` : 'rule-based';
-  if (g.status === 'pending' || g.status === 'running')
-    return { text: `${g.status === 'running' ? 'Writing' : 'Queued'} with ${g.routed_model ?? 'the default model'} · ${who} course in use`, tone: 'brass', busy: true };
-  if (g.status === 'failed') return { text: `Model run failed · ${who} course in use`, tone: 'coral', busy: false };
-  return { text: `Course ready · ${who}`, tone: g.generator === 'model' ? 'sage' : 'plain', busy: false };
+  const what = g.generator === 'model' ? 'Full AI course' : 'Quick guide';
+  if (g.status === 'pending' || g.status === 'running') {
+    const doing = g.status === 'pending' ? 'Full AI course queued' : g.step === 'plan' ? 'Planning the course (1 of 2)' : 'Writing the course (2 of 2)';
+    return { text: `${doing} · ${what.toLowerCase()} in use`, tone: 'brass', busy: true };
+  }
+  if (g.status === 'failed') return { text: `Full AI course failed · ${what.toLowerCase()} in use`, tone: 'coral', busy: false };
+  return { text: g.generator === 'model' ? `Full AI course · ${g.model ?? 'Claude'}` : 'Quick guide', tone: g.generator === 'model' ? 'sage' : 'plain', busy: false };
 }
 
 /** The section a learner should open next: the first one being learnt, else the first due review, else s1. */

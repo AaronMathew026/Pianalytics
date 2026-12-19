@@ -28,18 +28,21 @@ To connect a real piano, see [BUILD.md](BUILD.md#connecting-a-midi-piano).
 
 ## Using it
 
-1. **Library → Upload MIDI.** Pick a `.mid` file and choose how its course is built:
-   - **Claude Code writes the course** (recommended when the `claude` CLI is installed). Claude reads every
-     bar, splits the piece at phrase endings, names the hard spots, and writes fingering, drills and a tip
-     for every mini-section. It runs in the background. A quick guide is ready at once, so you can start
-     while you wait.
-   - **Quick guide.** Built on this computer from the notes alone (density, runs, leaps, stretches). No AI
-     and no cost. You can ask Claude to rewrite it later from the course page.
+1. **Library → Upload MIDI.** Pick a `.mid` file and choose one of two options:
+   - **Full AI course** (when the `claude` CLI is installed). Claude Code builds the course in two steps in
+     the background. **Plan:** it splits the piece at phrase endings and decides how to teach each section
+     (the problems, the mini-sections, drill outlines, the tempo ladder), saved as `plan.json`. **Generate:**
+     from that plan it writes the full guide (fingering, drills, an introduction to each section, a tip for
+     every mini-section), saved as `guide.json`. Each step can use its own model, filled in from Settings.
+     The quick guide is ready at once, so you can start while you wait.
+   - **Quick guide.** A fast, rough guide built on this computer from the notes alone (density, runs, leaps,
+     stretches). No generation and no cost. You can build the Full AI course later from the course page.
 2. **The course page** (click a piece) lists its sections the way a course lists topics. Each section card
    opens to show its steps, with a tick on each one you have done, plus your recent takes. **Continue**
    picks up where you stopped.
-3. **The lesson** goes through one section in small steps while it listens to your piano. The first time,
-   you choose how to learn, and you can change it at any time with ⚙:
+3. **The lesson** goes through one section in small steps while it listens to your piano. Each section has
+   its own teaching mode. You choose it the first time you open the section (the last one you chose is
+   picked for you), and you can change it at any time with ⚙ or from the section's card:
    - **Guided:** each mini-section (1 to 4 bars) note by note, then in time, then the whole section.
    - **Mini-sections:** each mini-section in time, then the whole section.
    - **Whole section:** straight to the full section on the tempo ladder.
@@ -70,16 +73,18 @@ Every screen has a back button that returns to where you came from.
 ## Claude Code
 
 If the `claude` command line is installed and signed in, Pianalytics can run it headless (`claude -p`, no
-tools, no saved session, JSON output checked against `server/schema/guide.schema.json`):
+tools, no saved session, JSON output checked against `server/schema/plan.schema.json` and
+`server/schema/guide.schema.json`):
 
-- when you choose **Claude Code writes the course** on upload,
-- when you press **Ask Claude Code to write it** or **Rewrite with Claude** on a course page,
-- on every upload with no choice made (for example through the API), but only if Settings turns that on,
+- twice for a **Full AI course** (Plan, then Generate), chosen on upload or with **Build the Full AI course**
+  on a course page,
+- on every upload with no choice made (for example through the API), but only if Settings turns the
+  generator role on (and the Plan step uses a model only if the planner role is on too),
 - and once when you open the weekly recap, if you have practised since its last wording.
 
-It never runs during play. If it is missing, fails, or returns a guide that does not validate (after one
-retry), the quick guide stays and the app carries on. Each run costs money on your Claude account; see
-[BUILD.md](BUILD.md#claude-code-runs). Set `PIANALYTICS_CLAUDE=0` to turn it off entirely.
+It never runs during play. If the Plan step fails, the course is written from a rule-based plan. If the
+Generate step fails, the quick guide stays. Either way the app carries on. Each run costs money on your
+Claude account; see [BUILD.md](BUILD.md#claude-code-runs). Set `PIANALYTICS_CLAUDE=0` to turn it off entirely.
 
 ## Status
 

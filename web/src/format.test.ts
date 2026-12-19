@@ -5,7 +5,7 @@ import { learnHref, parseRoute, pieceHref, playHref } from './router';
 
 const gen = (over: Partial<Generation>): Generation => ({
   status: 'done', generator: 'fallback', model: null, error: null, cost_usd: null, updated_at: null,
-  model_role_enabled: false, routed_model: null, queued: false, claude_available: false, ...over,
+  model_role_enabled: false, step: null, routed_model: null, routed_plan_model: null, plan: null, queued: false, claude_available: false, ...over,
 });
 const sec = (id: string, status: SectionProgress['status'], next_review: string | null = null): SectionProgress => ({
   id, first_bar: 1, last_bar: 8, title: '', difficulty: 2, status, rung: 50, clean_days: [], mastered_on: null, next_review, lapses: 0,
@@ -55,10 +55,11 @@ describe('formatting', () => {
 
 describe('generation status', () => {
   it('describes each state', () => {
-    expect(generationLabel(gen({}))).toEqual({ text: 'Course ready · rule-based', tone: 'plain', busy: false });
-    expect(generationLabel(gen({ generator: 'model', model: 'claude-opus-5-5' })).text).toBe('Course ready · written by claude-opus-5-5');
-    const running = generationLabel(gen({ status: 'running', routed_model: 'claude-sonnet-5-5' }));
-    expect(running.busy && running.text.startsWith('Writing with claude-sonnet-5-5')).toBe(true);
+    expect(generationLabel(gen({}))).toEqual({ text: 'Quick guide', tone: 'plain', busy: false });
+    expect(generationLabel(gen({ generator: 'model', model: 'claude-opus-5-5' })).text).toBe('Full AI course · claude-opus-5-5');
+    const planning = generationLabel(gen({ status: 'running', step: 'plan', queued: true }));
+    expect(planning.busy && planning.text).toBe('Planning the course (1 of 2) · quick guide in use');
+    expect(generationLabel(gen({ status: 'running', step: 'generate', queued: true })).text.startsWith('Writing the course (2 of 2)')).toBe(true);
     expect(generationLabel(gen({ status: 'failed', error: 'x' })).tone).toBe('coral');
   });
 });

@@ -52,6 +52,15 @@ export function sectionSteps(section: GuideSection, progress: SectionProgress | 
   return buildSteps(section, prefs ?? DEFAULT_PREFS, sectionRung(progress), handsIn);
 }
 
+/** A section's own teaching mode, or null until it has been chosen (inside Learn). */
+export const sectionMode = (lesson: LessonState | null, sectionId: string): LessonPrefs | null => lesson?.sections[sectionId]?.mode ?? null;
+
+/** The mode offered first for a section that has none yet: the one chosen most recently, else Guided. */
+export const offeredMode = (lesson: LessonState | null): LessonPrefs => lesson?.last_mode ?? DEFAULT_PREFS;
+
+/** The mode a section is taught in: its own, else the one that would be offered. */
+export const modeFor = (lesson: LessonState | null, sectionId: string): LessonPrefs => sectionMode(lesson, sectionId) ?? offeredMode(lesson);
+
 const todayIso = () => new Date().toISOString().slice(0, 10);
 export const reviewDue = (p: SectionProgress, today = todayIso()) => p.status === 'mastered' && !!p.next_review && p.next_review <= today;
 
