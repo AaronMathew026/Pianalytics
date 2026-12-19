@@ -142,6 +142,11 @@ def apply_run(state: SectionState, run_percent: int, check: RunCheck, today: dat
     return Outcome(new, events)
 
 
+def mark_known(state: SectionState, day: str) -> SectionState:
+    """The learner ticked the section as already complete: finished, at full tempo, with no reviews to come."""
+    return replace(state, status="retained", rung=100, mastered_on=day, review_base=None, review_index=len(REVIEW_OFFSETS))
+
+
 def can_play_through(s: SectionState) -> bool:
     """Has had a clean whole-section run: climbed off the first rung, or mastered."""
     return s.status in ("mastered", "retained") or (s.status == "learning" and (s.rung > LADDER[0] or bool(s.clean_days)))

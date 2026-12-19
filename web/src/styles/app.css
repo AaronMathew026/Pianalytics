@@ -1049,6 +1049,51 @@ select.input.small {
   font-family: var(--font-body);
   font-size: 16px;
 }
+/* the number is a tick box: tick a section you already know as complete */
+.sc-num.tick {
+  position: relative;
+  border: 1.5px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.15s;
+}
+.sc-num.tick .ck {
+  display: none;
+  font-family: var(--font-body);
+  font-size: 16px;
+}
+.sc-num.tick:not(:disabled):not(.known):hover,
+.sc-num.tick:not(:disabled):not(.known):focus-visible {
+  border-color: var(--sage);
+  color: var(--sage);
+  background: var(--sage-soft);
+}
+.sc-num.tick:not(:disabled):not(.known):hover .n,
+.sc-num.tick:not(:disabled):not(.known):focus-visible .n {
+  display: none;
+}
+.sc-num.tick:not(:disabled):not(.known):hover .ck,
+.sc-num.tick:not(:disabled):not(.known):focus-visible .ck {
+  display: block;
+}
+.sc-num.tick:not(:disabled):active {
+  transform: scale(0.92);
+}
+.sc-num.tick.known {
+  border-color: var(--sage);
+}
+.sc-num.tick:disabled {
+  cursor: default;
+}
+.sc-known {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 8px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed var(--hairline);
+}
 .sc-main {
   display: grid;
   gap: 3px;

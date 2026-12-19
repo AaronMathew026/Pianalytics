@@ -229,6 +229,21 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
             return state.model_dump()
         return await run_in_threadpool(save)
 
+    @app.put("/api/pieces/{piece_id}/sections/{section_id}/known")
+    async def put_section_known(piece_id: str, section_id: str, body: dict = Body(...)):
+        """Tick a section as already complete ({"known": true}) or untick it ({"known": false})."""
+        _piece_or_404(piece_id)
+        if not re.fullmatch(SECTION_ID, section_id) or not isinstance(body.get("known"), bool):
+            raise HTTPException(422, 'section id: s1, s2, ...; body: {"known": true | false}')
+
+        def save():
+            try:
+                teacher.set_known(piece_id, section_id, body["known"])
+            except KeyError:
+                raise HTTPException(404, "no such section") from None
+            return {"progress": _piece_progress(piece_id), "lesson": _lesson(piece_id).model_dump()}
+        return await run_in_threadpool(save)
+
     @app.post("/api/pieces/{piece_id}/lesson/progress")
     async def post_lesson_progress(piece_id: str, body: dict = Body(...)):
         _piece_or_404(piece_id)

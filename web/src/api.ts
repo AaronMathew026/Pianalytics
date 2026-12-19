@@ -197,6 +197,8 @@ export interface SectionLesson {
   done: string[];
   at: string | null;
   updated_at: string | null;
+  /** set when the learner ticked the section as already complete (the date); unticking clears it */
+  known_on?: string | null;
 }
 export interface LessonState {
   /** the mode chosen most recently in any section: offered first for the next one */
@@ -282,6 +284,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(mode),
     }),
+  /** Tick a section as already complete, or untick it. */
+  setKnown: (id: string, sectionId: string, known: boolean) =>
+    request<{ progress: { sections: SectionProgress[] }; lesson: LessonState }>(
+      `/api/pieces/${encodeURIComponent(id)}/sections/${encodeURIComponent(sectionId)}/known`,
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ known }) },
+    ),
   lessonProgress: (id: string, body: { section_id: string; at?: string; done?: string[]; reset?: boolean }) =>
     request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   piece: (id: string) => request<{ piece: Piece }>(`/api/pieces/${encodeURIComponent(id)}`),

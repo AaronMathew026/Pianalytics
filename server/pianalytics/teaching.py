@@ -25,7 +25,8 @@ from .course_plan import CoursePlan, PlanError, build_fallback_plan, check_guide
 from .coach import coach, update_streaks
 from .gamify import take_score, xp_for_take
 from .guide import Guide, GuideError, validate_guide
-from .mastery import LADDER, Thresholds, apply_run, check_run, initial_states, unlock_next
+from .lesson import SectionLesson, load_state
+from .mastery import LADDER, SectionState, Thresholds, apply_run, check_run, initial_states, mark_known, unlock_next
 from .planner import plan_session
 from .recap import weekly_recap
 from .store import Store
@@ -227,6 +228,34 @@ class Teacher:
             states = initial_states([s.id for s in guide.sections])
             self.store.save_mastery(piece_id, states)
         return states
+
+    def set_known(self, piece_id: str, section_id: str, known: bool) -> None:
+        """Tick a section as already complete (it counts as finished and opens the next one), or untick it,
+        which puts back the state it had. Sections finished by playing them cannot be ticked or unticked."""
+        with self._take_lock:
+            guide = self.guide(piece_id, queue_model=False)
+            states = self.states(piece_id, guide)
+            i = next((k for k, st in enumerate(states) if st.section_id == section_id), None)
+            if i is None:
+                raise KeyError(section_id)
+            lesson = load_state(self.store.lesson(piece_id))
+            sec = lesson.sections.get(section_id, SectionLesson())
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            if known:
+                if sec.known_on is not None or states[i].status in ("mastered", "retained"):
+                    return
+                before = states[i].to_dict()
+                before.pop("next_review", None)
+                states[i] = mark_known(states[i], self.today().isoformat())
+                sec = sec.model_copy(update={"known_on": self.today().isoformat(), "known_before": before, "updated_at": now})
+            else:
+                if sec.known_on is None:
+                    return
+                states[i] = SectionState.from_dict(sec.known_before) if sec.known_before else SectionState(section_id, "learning")
+                sec = sec.model_copy(update={"known_on": None, "known_before": None, "updated_at": now})
+            self.store.save_mastery(piece_id, unlock_next(states))
+            lesson = lesson.model_copy(update={"sections": {**lesson.sections, section_id: sec}})
+            self.store.save_lesson(piece_id, lesson.model_dump())
 
     def _thresholds(self) -> Thresholds:
         t = self.store.settings().thresholds()

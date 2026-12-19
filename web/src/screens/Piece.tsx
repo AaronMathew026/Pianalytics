@@ -43,6 +43,16 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
   const done = counts.mastered + counts.retained;
   const anyStarted = Object.keys(lesson.sections).length > 0;
 
+  async function tick(g: GuideSection, n: number, known: boolean) {
+    try {
+      await api.setKnown(piece.id, g.id, known);
+      toast(known ? `Section ${n} ticked as complete` : `Section ${n} is back in your course`);
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'could not save', true);
+    }
+  }
+
   async function remove() {
     if (!window.confirm(`Delete "${piece.title}" and all its progress and takes? This cannot be undone.`)) return;
     try {
@@ -65,7 +75,7 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
           <h1 className="truncate">{piece.title}</h1>
           <p>
             {sections.length} sections · {piece.bars} bars · {piece.key ?? 'key unknown'} · {piece.bpm ? `${Math.round(piece.bpm)} bpm` : 'tempo unknown'} ·{' '}
-            {fmtDuration(piece.duration_s)} · {done} mastered
+            {fmtDuration(piece.duration_s)} · {done} complete
           </p>
         </div>
       </div>
@@ -105,6 +115,8 @@ function CoursePage({ course, reload }: { course: Course; reload: () => void }) 
               steps={steps}
               done={lesson.sections[g.id]?.done ?? []}
               mode={sectionMode(lesson, g.id)}
+              known={Boolean(lesson.sections[g.id]?.known_on)}
+              onTick={(known) => void tick(g, i + 1, known)}
               onChangeMode={() => setModeOf(g)}
               current={next?.id === g.id}
               open={open.has(g.id)}
@@ -146,13 +158,15 @@ function SectionCard(props: {
   steps: Step[];
   done: string[];
   mode: LessonPrefs | null;
+  known: boolean;
+  onTick: (known: boolean) => void;
   onChangeMode: () => void;
   current: boolean;
   open: boolean;
   takes: TakeSummaryRow[];
   onToggle: () => void;
 }) {
-  const { n, pieceId, guide: g, progress: p, steps, done, mode, onChangeMode, current, open, takes, onToggle } = props;
+  const { n, pieceId, guide: g, progress: p, steps, done, mode, known, onTick, onChangeMode, current, open, takes, onToggle } = props;
   const lp = lessonProgress(steps, done);
   const status = p?.status ?? 'locked';
   const mastered = status === 'mastered' || status === 'retained';
@@ -161,9 +175,21 @@ function SectionCard(props: {
   return (
     <article className={`section-card${current ? ' current' : ''}${open ? ' open' : ''}`} aria-label={`Section ${n}`}>
       <div className="sc-head">
-        <span className={`sc-num ${status}`} aria-hidden="true">
-          {mastered ? '✓' : n}
-        </span>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={mastered}
+          aria-label={known ? `Untick section ${n}` : mastered ? `Section ${n} mastered` : `Tick section ${n} as already complete`}
+          className={`sc-num tick ${status}${known ? ' known' : ''}`}
+          disabled={mastered && !known}
+          onClick={() => onTick(!known)}
+          title={known ? 'Ticked as already complete: click to untick and learn it' : mastered ? 'Mastered by playing it' : 'Already know this section? Tick it as complete'}
+        >
+          <span className="n">{mastered ? '✓' : n}</span>
+          <span className="ck" aria-hidden="true">
+            ✓
+          </span>
+        </button>
         <button type="button" className="sc-main" onClick={onToggle} aria-expanded={open}>
           <span className="sc-title">
             <b>{g.first_bar === g.last_bar ? `Bar ${g.first_bar}` : `Bars ${g.first_bar}–${g.last_bar}`}</b>
@@ -174,7 +200,7 @@ function SectionCard(props: {
           </span>
           <span className="small muted">{g.summary}</span>
           <span className="small faint">
-            {statusLine(p, due)} · {lp.done} of {lp.total} steps
+            {known ? 'Ticked as already complete' : `${statusLine(p, due)} · ${lp.done} of ${lp.total} steps`}
           </span>
         </button>
         <div className="sc-actions">
@@ -194,6 +220,16 @@ function SectionCard(props: {
               {mode ? 'Change' : 'Choose'}
             </button>
           </div>
+          {(known || !mastered) && (
+            <div className="sc-known">
+              <span className="small faint">
+                {known ? 'You ticked this section as already complete: it counts as finished and the next one is open.' : 'Already play this section well?'}
+              </span>
+              <button type="button" className="btn ghost small" onClick={() => onTick(!known)}>
+                {known ? 'Untick and learn it' : '✓ Tick as complete'}
+              </button>
+            </div>
+          )}
           <ol className="step-list">
             {steps
               .filter((s) => s.kind !== 'done')

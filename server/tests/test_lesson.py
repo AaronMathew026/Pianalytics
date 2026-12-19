@@ -54,3 +54,36 @@ def test_lesson_endpoints(tmp_path):
     assert client.get("/api/pieces/0000000000000000/lesson").status_code == 404
     client.delete(f"/api/pieces/{pid}")
     assert client.app.state.store.lesson(pid) is None  # deleted with the piece
+
+
+def test_tick_a_section_as_already_complete_and_untick_it(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    pid = client.post("/api/pieces", files={"file": ("study.mid", generate_test_piece(minutes=1.0)[0])}).json()["piece"]["id"]
+    status = lambda: [s["status"] for s in client.get(f"/api/pieces/{pid}/progress").json()["sections"]]  # noqa: E731
+    start = status()
+    assert start[:2] == ["learning", "locked"] and len(start) >= 3
+
+    r = client.put(f"/api/pieces/{pid}/sections/s1/known", json={"known": True})
+    assert r.status_code == 200
+    s1 = r.json()["progress"]["sections"][0]
+    assert s1["status"] == "retained" and s1["rung"] == 100 and s1["next_review"] is None  # finished, no reviews
+    assert r.json()["progress"]["sections"][1]["status"] == "learning"  # the next section opens
+    assert r.json()["lesson"]["sections"]["s1"]["known_on"]
+    # ticking twice changes nothing; restarting the section's lesson keeps the tick
+    client.put(f"/api/pieces/{pid}/sections/s1/known", json={"known": True})
+    client.post(f"/api/pieces/{pid}/lesson/progress", json={"section_id": "s1", "reset": True})
+    assert client.get(f"/api/pieces/{pid}/lesson").json()["sections"]["s1"]["known_on"]
+
+    # a locked section can be ticked too
+    assert client.put(f"/api/pieces/{pid}/sections/s3/known", json={"known": True}).json()["progress"]["sections"][2]["status"] == "retained"
+
+    # unticking puts back what the section had; later sections that opened stay open
+    r = client.put(f"/api/pieces/{pid}/sections/s1/known", json={"known": False})
+    assert [s["status"] for s in r.json()["progress"]["sections"][:3]] == ["learning", "learning", "retained"]
+    assert r.json()["progress"]["sections"][0]["rung"] == 50 and r.json()["lesson"]["sections"]["s1"]["known_on"] is None
+    r = client.put(f"/api/pieces/{pid}/sections/s3/known", json={"known": False})
+    assert r.json()["progress"]["sections"][2]["status"] == "locked"
+
+    assert client.put(f"/api/pieces/{pid}/sections/s99/known", json={"known": True}).status_code == 404
+    assert client.put(f"/api/pieces/{pid}/sections/s1/known", json={"known": "yes"}).status_code == 422
+    assert client.put(f"/api/pieces/{pid}/sections/zz/known", json={"known": True}).status_code == 422

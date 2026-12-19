@@ -42,6 +42,9 @@ class SectionLesson(_Strict):
     done: list[StepId] = Field(default_factory=list, max_length=300)
     at: StepId | None = None
     updated_at: str | None = None
+    # ticked as already complete: when, and the section's mastery state before, so the tick can be undone
+    known_on: str | None = None
+    known_before: dict | None = None
 
 
 class LessonState(_Strict):
@@ -75,12 +78,13 @@ class ProgressUpdate(_Strict):
 
 def apply_progress(state: LessonState, update: ProgressUpdate, now: str) -> LessonState:
     old = state.sections.get(update.section_id, SectionLesson())
-    sec = SectionLesson(mode=old.mode) if update.reset else old  # starting again keeps the section's mode
+    # starting again keeps the section's mode, and its tick if it was ticked as already complete
+    sec = SectionLesson(mode=old.mode, known_on=old.known_on, known_before=old.known_before) if update.reset else old
     done = list(sec.done)
     for step in update.done:
         if step not in done:
             done.append(step)
-    sec = SectionLesson(mode=sec.mode, done=done, at=update.at if update.at is not None else sec.at, updated_at=now)
+    sec = sec.model_copy(update={"done": done, "at": update.at if update.at is not None else sec.at, "updated_at": now})
     return state.model_copy(update={"sections": {**state.sections, update.section_id: sec}})
 
 
