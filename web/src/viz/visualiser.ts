@@ -5,6 +5,7 @@
 // per-colour batches in preallocated typed arrays and the static layers (lanes, keyboard, hit-line glow)
 // pre-rendered once, drawing a frame costs well under 1 ms, so WebGL would add context-loss handling and
 // shader code for no measurable gain.
+import { noteName } from '../format';
 import { keyboardLayout, lowerBound, pitchRange, visibleRange, type KeyboardLayout, type TimelineNote } from './layout';
 
 // "Conservatory at dusk": the stage is always dark, whatever the page theme.
@@ -136,6 +137,10 @@ export class Stage {
   private verdictOf = new Map<number, Verdict>(); // overlay: target note id -> verdict from the take
   private flashes: { pitch: number; t: number }[] = [];
   readonly pressed = new Map<number, { verdict: Verdict | 'pending'; hand: 'L' | 'R' }>();
+  /** Note by note: the keys to play now, lit softly in their hand's colour and named. */
+  readonly targets = new Map<number, 'L' | 'R'>();
+  /** Write note names on the falling notes (note-by-note learning). */
+  noteNames = false;
   private range: [number, number] = [48, 83];
   private dpr = 1;
   private w = 0;
@@ -157,6 +162,7 @@ export class Stage {
 
   /** Target notes, sorted by start, on the timeline. */
   setNotes(notes: TimelineNote[], bars: { number: number; time: number }[] = [], range?: [number, number]) {
+    this.targets.clear();
     this.notes = notes;
     this.starts = Float64Array.from(notes, (n) => n.start);
     this.maxDur = notes.reduce((m, n) => Math.max(m, n.end - n.start), 0);
@@ -197,6 +203,29 @@ export class Stage {
   }
   flash(pitch: number, t: number) {
     this.flashes.push({ pitch, t });
+  }
+
+  /** The key under a point in client coordinates (for clicking the drawn keyboard), or null. */
+  pitchAt(clientX: number, clientY: number): number | null {
+    const kb = this.kb;
+    if (!kb) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const x = clientX - r.left, y = clientY - r.top;
+    if (y < this.hitY || y > this.h) return null;
+    const inBlackZone = y < this.hitY + this.kbH * 0.62;
+    let white: number | null = null;
+    for (let p = kb.lo; p <= kb.hi; p++) {
+      if (x < kb.x[p] || x >= kb.x[p] + kb.w[p]) continue;
+      if (kb.black[p]) {
+        if (inBlackZone) return p;
+      } else white = p;
+    }
+    return white;
+  }
+
+  /** The drawn pitch range, lowest and highest key. */
+  get keyRange(): [number, number] {
+    return this.range;
   }
 
   private resize() {
@@ -315,6 +344,9 @@ export class Stage {
     const overlay = this.mode === 'overlay';
 
     // target notes
+    const names = this.noteNames;
+    const labels = this.labels;
+    labels.length = 0;
     const [i0, i1] = visibleRange(this.starts, now, ghostSpan, this.lookahead, this.maxDur);
     for (let i = i0; i < i1; i++) {
       const n = this.notes[i];
@@ -332,6 +364,7 @@ export class Stage {
       if (yTop < hitY) {
         const key: BatchKey = overlay ? (n.hand === 'R' ? 'tR' : 'tL') : ((n.hand + (kb.black[n.pitch] ? 'b' : '')) as BatchKey);
         pushRect(this.batches[key], x + 1, yTop, nw - 2, Math.max(3, Math.min(yBot, hitY) - yTop));
+        if (names && nw >= 14 && Math.min(yBot, hitY) - yTop >= 15) labels.push(n.pitch, x + nw / 2, Math.min(yBot, hitY) - 4);
       }
       if (!overlay && n.start <= now && n.end > now) sounding.set(n.pitch, n.hand);
     }
@@ -385,7 +418,16 @@ export class Stage {
         ctx.fill();
       }
     }
+    if (labels.length) {
+      ctx.font = '600 9px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(15,17,21,0.78)';
+      for (let k = 0; k < labels.length; k += 3) ctx.fillText(noteName(labels[k]), labels[k + 1], labels[k + 2]);
+    }
     ctx.restore();
+
+    // note by note: the keys to play now
+    for (const [pitch, hand] of this.targets) if (!kb.black[pitch]) this.targetKey(pitch, hand);
 
     // keys lit by sounding notes and live presses: white keys under the black-key layer, black keys over it
     for (const [pitch, hand] of sounding) if (!kb.black[pitch]) this.lightKey(pitch, this.keyColor(hand));
@@ -395,6 +437,8 @@ export class Stage {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const [pitch, hand] of sounding) if (kb.black[pitch]) this.lightKey(pitch, this.keyColor(hand));
     for (const [pitch, v] of this.pressed) if (kb.black[pitch]) this.lightKey(pitch, v.verdict === 'wrong' ? COLORS.wrong : COLORS[v.hand]);
+    for (const [pitch, hand] of this.targets) if (kb.black[pitch]) this.targetKey(pitch, hand);
+    for (const [pitch] of this.targets) this.keyLabel(pitch);
 
     // ghosts of missed notes fall through the hit line and over the keys, at 25%
     for (const key of ['gR', 'gL'] as BatchKey[]) {
@@ -454,6 +498,32 @@ export class Stage {
     ctx.globalAlpha = a * 0.3;
     ctx.fillRect(x - 10, hitY - 36, fw + 20, 36);
     ctx.globalAlpha = 1;
+  }
+
+  private labels: number[] = []; // note names to draw this frame: pitch, x, y triples
+
+  /** A key to play now: a soft fill and a glow above the hit line, pulsing gently. */
+  private targetKey(pitch: number, hand: 'L' | 'R') {
+    const { ctx, kb, hitY, kbH } = this;
+    if (!kb.w[pitch] || this.pressed.has(pitch)) return;
+    const black = kb.black[pitch] === 1;
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+    ctx.fillStyle = COLORS[hand];
+    ctx.globalAlpha = 0.18 + 0.12 * pulse;
+    ctx.fillRect(kb.x[pitch] - 2, hitY - 30, kb.w[pitch] + 4, 30);
+    ctx.globalAlpha = black ? 0.75 : 0.45 + 0.15 * pulse;
+    ctx.fillRect(kb.x[pitch] + 1, hitY + 2, kb.w[pitch] - 2, (black ? kbH * 0.62 : kbH) - 3);
+    ctx.globalAlpha = 1;
+  }
+
+  private keyLabel(pitch: number) {
+    const { ctx, kb, hitY, kbH } = this;
+    if (!kb.w[pitch]) return;
+    const black = kb.black[pitch] === 1;
+    ctx.font = '600 10px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = black ? '#f2ede4' : '#0f1115';
+    ctx.fillText(noteName(pitch), kb.x[pitch] + kb.w[pitch] / 2, hitY + (black ? kbH * 0.62 - 8 : kbH - 20));
   }
 
   private keyColor(hand: string) {

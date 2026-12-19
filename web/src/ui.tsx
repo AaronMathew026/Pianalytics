@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SectionProgress } from './api';
 import { STATUS_LABEL } from './format';
+import { goBack, previousRoute, type Route } from './router';
 
 // -- data loading -------------------------------------------------------------------------------------------
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
@@ -125,4 +126,64 @@ export function Difficulty({ n }: { n: number }) {
       <span style={{ color: 'var(--hairline)' }}>{'●'.repeat(5 - n)}</span>
     </span>
   );
+}
+
+// -- navigation ---------------------------------------------------------------------------------------------
+const BACK_LABEL: Record<Route['screen'], string> = {
+  home: 'Home',
+  library: 'Library',
+  piece: 'the course',
+  learn: 'the lesson',
+  play: 'the player',
+  recap: 'Recap',
+  settings: 'Settings',
+};
+
+/** "← Back to …": to where the person came from in this tab, else to the screen's parent. */
+export function BackButton({ fallback, fallbackLabel }: { fallback: string; fallbackLabel: string }) {
+  const prev = previousRoute();
+  const label = prev ? BACK_LABEL[prev.screen] : fallbackLabel;
+  return (
+    <button type="button" className="back" onClick={() => goBack(fallback)} title="Back (Alt+←)">
+      <span aria-hidden="true">←</span> Back to {label}
+    </button>
+  );
+}
+
+/** A modal dialog on the native <dialog> element: focus is trapped, Escape closes it. */
+export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      className={`modal${wide ? ' wide' : ''}`}
+      aria-label={title}
+      data-modal=""
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
+      {open && (
+        <div className="modal-body">
+          <div className="modal-head">
+            <h2>{title}</h2>
+            <button type="button" className="btn ghost small icon" onClick={onClose} aria-label="Close">
+              ✕
+            </button>
+          </div>
+          {children}
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+/** Keyboard hint, e.g. <Kbd>↵</Kbd>. */
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>;
 }

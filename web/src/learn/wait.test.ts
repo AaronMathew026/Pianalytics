@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import type { TimelineNote } from '../viz/layout';
+import { groupChords, WaitSession } from './wait';
+
+const n = (id: number, pitch: number, start: number, hand: 'L' | 'R' = 'R'): TimelineNote => ({ id, pitch, start, end: start + 0.4, hand, bar: 1, velocity: 80 });
+// C major chord (left C3 + right E4 G4) together, then D4, then E4
+const NOTES = [n(1, 48, 1.0, 'L'), n(2, 64, 1.01), n(3, 67, 1.02), n(4, 62, 1.5), n(5, 64, 2.0)];
+
+describe('note by note', () => {
+  it('groups near-simultaneous onsets into chords', () => {
+    const g = groupChords(NOTES);
+    expect(g.map((x) => [...x.pitches])).toEqual([[48, 64, 67], [62], [64]]);
+    expect(g[0].time).toBe(1.0);
+  });
+
+  it('waits for every key of the chord, in any order, then moves on', () => {
+    const w = new WaitSession(NOTES);
+    expect(w.noteOn(67)).toEqual({ kind: 'hit', advanced: false });
+    expect(w.noteOn(67)).toEqual({ kind: 'ignored' }); // already played
+    expect(w.remaining().sort()).toEqual([48, 64]);
+    expect(w.noteOn(48)).toEqual({ kind: 'hit', advanced: false });
+    expect(w.noteOn(64)).toEqual({ kind: 'hit', advanced: true });
+    expect(w.index).toBe(1);
+    expect(w.notesDone).toBe(3);
+  });
+
+  it('counts wrong keys, forgives a repeat of the last chord, and reports first-try chords', () => {
+    const w = new WaitSession(NOTES);
+    [48, 64, 67].forEach((p) => w.noteOn(p));
+    expect(w.noteOn(67)).toEqual({ kind: 'ignored' }); // last chord's key again
+    expect(w.noteOn(61)).toEqual({ kind: 'wrong' });
+    expect(w.noteOn(62)).toEqual({ kind: 'hit', advanced: true });
+    expect(w.noteOn(64)).toEqual({ kind: 'hit', advanced: true });
+    expect(w.done).toBe(true);
+    expect(w.noteOn(64)).toEqual({ kind: 'ignored' });
+    expect(w.wrong).toBe(1);
+    expect(w.firstTry()).toEqual({ clean: 2, total: 3 });
+  });
+
+  it('skip and restart', () => {
+    const w = new WaitSession(NOTES);
+    w.skip();
+    expect(w.index).toBe(1);
+    expect(w.firstTry()).toEqual({ clean: 2, total: 3 });
+    w.restart();
+    expect([w.index, w.wrong, w.firstTry().clean]).toEqual([0, 0, 3]);
+  });
+});

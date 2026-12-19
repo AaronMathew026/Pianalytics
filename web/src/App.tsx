@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { api, type Profile } from './api';
 import { SCREENS, useRoute } from './router';
 import { HomeScreen } from './screens/Home';
-import { LearnScreen } from './screens/Learn';
+import { LessonScreen } from './screens/Lesson';
 import { LibraryScreen } from './screens/Library';
+import { PieceScreen } from './screens/Piece';
+import { PlayScreen } from './screens/Play';
 import { RecapScreen } from './screens/Recap';
 import { SettingsScreen } from './screens/Settings';
 import { ToastHost } from './ui';
@@ -32,7 +34,7 @@ export function App() {
         </a>
         <nav className="nav" aria-label="Screens">
           {SCREENS.map((s) => (
-            <a key={s.id} href={s.href} aria-current={route.screen === s.id ? 'page' : undefined}>
+            <a key={s.id} href={s.href} aria-current={route.screen === s.id || (s.id === 'library' && (route.screen === 'piece' || route.screen === 'play')) ? 'page' : undefined}>
               {s.label}
             </a>
           ))}
@@ -54,8 +56,10 @@ export function App() {
       </header>
       <main>
         {route.screen === 'home' && <HomeScreen />}
-        {route.screen === 'library' && <LibraryScreen focus={route.piece} />}
-        {route.screen === 'learn' && <LearnScreen piece={route.piece} section={route.section} />}
+        {route.screen === 'library' && <LibraryScreen />}
+        {route.screen === 'piece' && <PieceScreen key={route.piece} piece={route.piece} />}
+        {route.screen === 'learn' && <LessonScreen key={`${route.piece ?? ''}:${route.section ?? ''}`} piece={route.piece} section={route.section} step={route.step} />}
+        {route.screen === 'play' && <PlayScreen key={route.piece} piece={route.piece} take={route.take} section={route.section} />}
         {route.screen === 'recap' && <RecapScreen />}
         {route.screen === 'settings' && <SettingsScreen onSaved={(s) => applyTheme(s.theme)} />}
       </main>

@@ -115,8 +115,7 @@ def main() -> None:
                     shot("/library", "library-empty", "text=No pieces yet")
                 else:
                     shot("/", "home", "text=Recently played")
-                    shot("/library", "library", "text=Your pieces", full_page=True,
-                         before=lambda: page.get_by_role("button", name="Section map").first.click())
+                    shot("/library", "library", "text=Your pieces", full_page=True)
                     shot("/settings", "settings", "text=Model routing", full_page=True)
                     page.get_by_role("button", name="Daylight (light)").click()
                     page.get_by_role("button", name="Save changes").click()

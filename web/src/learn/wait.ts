@@ -1,0 +1,103 @@
+// Note by note ("wait mode"): the music stops at each note or chord until the right keys are played.
+// Pure: notes in, verdicts out. The lesson screen moves the falling notes and lights the keys.
+import type { TimelineNote } from '../viz/layout';
+
+export const CHORD_EPS = 0.035; // seconds: notes starting this close together are one chord
+
+export interface Group {
+  time: number; // timeline seconds of the chord's first note
+  notes: TimelineNote[];
+  pitches: Set<number>;
+}
+
+/** Notes (sorted by start) grouped into chords: what has to be played together at each stop. */
+export function groupChords(notes: TimelineNote[], eps = CHORD_EPS): Group[] {
+  const groups: Group[] = [];
+  for (const n of notes) {
+    const g = groups[groups.length - 1];
+    if (g && n.start - g.time <= eps) {
+      if (!g.pitches.has(n.pitch)) {
+        g.notes.push(n);
+        g.pitches.add(n.pitch);
+      }
+    } else groups.push({ time: n.start, notes: [n], pitches: new Set([n.pitch]) });
+  }
+  return groups;
+}
+
+export type WaitVerdict =
+  | { kind: 'hit'; advanced: boolean } // a right key; advanced when it completed the chord
+  | { kind: 'wrong' } // a key that is not in this chord
+  | { kind: 'ignored' }; // a key already played in this chord, or the previous chord's key again, or after the end
+
+export class WaitSession {
+  readonly groups: Group[];
+  index = 0;
+  wrong = 0;
+  private struck = new Set<number>();
+  private missedFirstTry: boolean[];
+
+  constructor(notes: TimelineNote[]) {
+    this.groups = groupChords(notes);
+    this.missedFirstTry = this.groups.map(() => false);
+  }
+
+  get done(): boolean {
+    return this.index >= this.groups.length;
+  }
+  get current(): Group | undefined {
+    return this.groups[this.index];
+  }
+  /** Keys of the current chord not played yet. */
+  remaining(): number[] {
+    const g = this.current;
+    return g ? [...g.pitches].filter((p) => !this.struck.has(p)) : [];
+  }
+  get notesDone(): number {
+    let n = 0;
+    for (let i = 0; i < this.index; i++) n += this.groups[i].notes.length;
+    return n + this.struck.size;
+  }
+  get notesTotal(): number {
+    return this.groups.reduce((n, g) => n + g.notes.length, 0);
+  }
+
+  noteOn(pitch: number): WaitVerdict {
+    const g = this.current;
+    if (!g) return { kind: 'ignored' };
+    if (g.pitches.has(pitch)) {
+      if (this.struck.has(pitch)) return { kind: 'ignored' };
+      this.struck.add(pitch);
+      if (this.struck.size < g.pitches.size) return { kind: 'hit', advanced: false };
+      this.index++;
+      this.struck.clear();
+      return { kind: 'hit', advanced: true };
+    }
+    // the previous chord's key again (a repeated strike or a bounce) is not a mistake
+    if (this.index > 0 && this.groups[this.index - 1].pitches.has(pitch)) return { kind: 'ignored' };
+    this.wrong++;
+    this.missedFirstTry[this.index] = true;
+    return { kind: 'wrong' };
+  }
+
+  /** Skip the current chord (the "Show me" help plays it for you); it counts as not first time. */
+  skip() {
+    if (this.done) return;
+    this.missedFirstTry[this.index] = true;
+    this.index++;
+    this.struck.clear();
+  }
+
+  restart() {
+    this.index = 0;
+    this.wrong = 0;
+    this.struck.clear();
+    this.missedFirstTry = this.groups.map(() => false);
+  }
+
+  /** Chords right first time, out of all chords. */
+  firstTry(): { clean: number; total: number } {
+    const total = this.groups.length;
+    return { clean: total - this.missedFirstTry.filter(Boolean).length, total };
+  }
+}

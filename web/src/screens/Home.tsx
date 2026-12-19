@@ -1,6 +1,6 @@
 import { api, type Home, type LibraryEntry } from '../api';
 import { fmtInt, fmtPercent, fmtRelativeDay, nextSection, weekdayInitial } from '../format';
-import { learnHref } from '../router';
+import { learnHref, pieceHref } from '../router';
 import { Empty, LoadError, SectionStrip, useLoad } from '../ui';
 
 function greeting(d = new Date()) {
@@ -106,7 +106,11 @@ function RecentRow({ entry, first }: { entry: LibraryEntry; first: boolean }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 16, alignItems: 'center', padding: '16px 0', borderTop: first ? 0 : '1px solid var(--hairline)' }}>
       <div style={{ minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-          <h3 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.piece.title}</h3>
+          <h3 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <a href={pieceHref(entry.piece.id)} className="plain-link">
+              {entry.piece.title}
+            </a>
+          </h3>
           <span className="small faint">{fmtRelativeDay(entry.piece.last_played_at)}</span>
         </div>
         <div className="small muted" style={{ margin: '4px 0 10px' }}>

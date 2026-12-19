@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Generation, SectionProgress } from './api';
 import { fmtDuration, fmtInt, fmtPercent, fmtRelativeDay, generationLabel, nextSection } from './format';
-import { learnHref, parseRoute } from './router';
+import { learnHref, parseRoute, pieceHref, playHref } from './router';
 
 const gen = (over: Partial<Generation>): Generation => ({
   status: 'done', generator: 'fallback', model: null, error: null, cost_usd: null, updated_at: null,
-  model_role_enabled: false, routed_model: null, queued: false, ...over,
+  model_role_enabled: false, routed_model: null, queued: false, claude_available: false, ...over,
 });
 const sec = (id: string, status: SectionProgress['status'], next_review: string | null = null): SectionProgress => ({
   id, first_bar: 1, last_bar: 8, title: '', difficulty: 2, status, rung: 50, clean_days: [], mastered_on: null, next_review, lapses: 0,
@@ -16,7 +16,11 @@ describe('routes', () => {
     expect(parseRoute('')).toEqual({ screen: 'home' });
     expect(parseRoute('#/')).toEqual({ screen: 'home' });
     expect(parseRoute('#/library')).toEqual({ screen: 'library' });
-    expect(parseRoute('#/library/abc')).toEqual({ screen: 'library', piece: 'abc' });
+    expect(parseRoute('#/library/abc')).toEqual({ screen: 'piece', piece: 'abc' }); // old links open the course
+    expect(parseRoute('#/piece/abc')).toEqual({ screen: 'piece', piece: 'abc' });
+    expect(parseRoute('#/play/abc?take=t1')).toEqual({ screen: 'play', piece: 'abc', take: 't1' });
+    expect(parseRoute('#/play')).toEqual({ screen: 'library' });
+    expect(parseRoute('#/learn/abc?section=s3&step=time:9-10')).toEqual({ screen: 'learn', piece: 'abc', section: 's3', step: 'time:9-10' });
     expect(parseRoute('#/learn/abc?section=s3')).toEqual({ screen: 'learn', piece: 'abc', section: 's3' });
     expect(parseRoute('#/learn')).toEqual({ screen: 'learn' });
     expect(parseRoute('#/recap')).toEqual({ screen: 'recap' });
@@ -25,6 +29,9 @@ describe('routes', () => {
   });
   it('round-trips learn links', () => {
     expect(parseRoute(learnHref('a b', 's2'))).toEqual({ screen: 'learn', piece: 'a b', section: 's2' });
+    expect(parseRoute(learnHref('p', 's2', 'notes:9-10:R'))).toEqual({ screen: 'learn', piece: 'p', section: 's2', step: 'notes:9-10:R' });
+    expect(parseRoute(playHref('p', { section: 's1' }))).toEqual({ screen: 'play', piece: 'p', section: 's1' });
+    expect(parseRoute(pieceHref('a/b'))).toEqual({ screen: 'piece', piece: 'a/b' });
   });
 });
 

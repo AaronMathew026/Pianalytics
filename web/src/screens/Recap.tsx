@@ -1,5 +1,5 @@
 import { api } from '../api';
-import { Empty, LoadError, useLoad } from '../ui';
+import { BackButton, Empty, LoadError, useLoad } from '../ui';
 
 /** Recap: the review queue, re-tests and the weekly recap (filled in by step 6). */
 export function RecapScreen() {
@@ -8,6 +8,7 @@ export function RecapScreen() {
   if (!data) return <div className="page" aria-busy="true" />;
   return (
     <div className="page">
+      <BackButton fallback="#/" fallbackLabel="Home" />
       <div className="page-head">
         <div>
           <div className="eyebrow">Recap</div>

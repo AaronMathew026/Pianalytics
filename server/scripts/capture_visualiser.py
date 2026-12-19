@@ -101,12 +101,10 @@ def main() -> None:
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
 
-            # 1. Watch: the whole piece at 100%, playing with sound, paused mid-flight for the picture
-            page.goto(f"{base}/#/learn/{pid}?section=s1")
+            # 1. Watch: the player, whole piece at 100%, playing with sound, paused mid-flight for the picture
+            page.goto(f"{base}/#/play/{pid}")
             page.wait_for_selector("canvas.stage")
             report["piano"] = wait_piano(page)
-            page.get_by_role("button", name="Whole piece").click()
-            page.locator(".rung", has_text="100%").click()
             page.wait_for_timeout(200)
             page.evaluate("() => window.__pianalytics.transport.seek(41)")
             page.get_by_role("button", name="Play", exact=True).click()
@@ -128,7 +126,7 @@ def main() -> None:
             after = piano_stats(page)
             # every note that started before the pause must have sounded; at most the scheduler's lookahead
             # (0.25 s) plus the start delay (0.12 s) more can have been queued and then cut by the pause
-            lead_in = 2.0
+            lead_in = 1.0  # the player's lead-in (web/src/screens/Play.tsx)
             starts = [lead_in + n["start"] for n in score["notes"]]
             at_least = sum(1 for s in starts if start_t - 1e-9 <= s < stopped_at)
             at_most = sum(1 for s in starts if start_t - 1e-9 <= s < stopped_at + 0.37)
@@ -141,10 +139,8 @@ def main() -> None:
             report["watch_timing"] = {"from_s": start_t, "seconds": round(secs, 1), **hist_stats(fh, dh), "audio": audio}
 
             # 3. Replay: the learner's take over the target, at a moment with a flash and a ghost
-            page.get_by_role("button", name="Replay a take").click()
-            page.wait_for_selector(".takes .drill")
-            page.locator(".takes .drill", has_text=f"{round(learner['note_accuracy'] * 100)}% notes").first.click()
-            page.wait_for_selector(".facts")
+            page.goto(f"{base}/#/play/{pid}?take={learner['id']}")
+            page.wait_for_selector("text=Your take of")
             page.wait_for_timeout(300)
             page.evaluate(f"() => window.__pianalytics.transport.seek({moment})")
             page.wait_for_timeout(150)
@@ -157,11 +153,8 @@ def main() -> None:
             vdir = args.out / "_video"
             vctx = browser.new_context(viewport=VIEW, device_scale_factor=1, record_video_dir=str(vdir), record_video_size=VIEW)
             vpage = vctx.new_page()
-            vpage.goto(f"{base}/#/learn/{pid}?section=s1")
-            vpage.wait_for_selector("canvas.stage")
-            vpage.get_by_role("button", name="Replay a take").click()
-            vpage.locator(".takes .drill", has_text=f"{round(learner['note_accuracy'] * 100)}% notes").first.click()
-            vpage.wait_for_selector(".facts")
+            vpage.goto(f"{base}/#/play/{pid}?take={learner['id']}")
+            vpage.wait_for_selector("text=Your take of")
             vpage.evaluate(f"() => window.__pianalytics.transport.seek({max(0.0, moment - 6)})")
             vpage.get_by_role("button", name="Play", exact=True).click()
             vpage.wait_for_timeout(12000)

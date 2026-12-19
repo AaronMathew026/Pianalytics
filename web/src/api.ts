@@ -63,6 +63,7 @@ export interface Generation {
   model_role_enabled: boolean;
   routed_model: string | null;
   queued: boolean;
+  claude_available: boolean;
 }
 export interface LibraryEntry {
   piece: Piece;
@@ -112,8 +113,15 @@ export interface UploadResult {
   piece: Piece;
   created: boolean;
   sections: number;
+  claude: 'queued' | 'already queued' | 'already written' | 'unavailable' | 'off' | null;
   generation: Generation;
 }
+export interface ClaudeInfo {
+  available: boolean;
+  role_enabled: boolean;
+  model: string | null;
+}
+export type BuildChoice = 'claude' | 'quick';
 
 // score, guide and takes (Learn)
 export interface ScoreJson {
@@ -133,19 +141,61 @@ export interface GuideDrill {
   hands: 'L' | 'R' | 'both';
   tempo_percent: 50 | 70 | 100;
 }
+export interface GuideChunk {
+  first_bar: number;
+  last_bar: number;
+  tip: string;
+}
+export interface GuideFingering {
+  bar: number;
+  hand: 'L' | 'R';
+  pitches: number[];
+  fingers: number[];
+  tip?: string | null;
+}
 export interface GuideSection {
   id: string;
   first_bar: number;
   last_bar: number;
   summary: string;
+  intro?: string | null;
   difficulty: number;
+  fingering: GuideFingering[];
+  chunks: GuideChunk[];
   problems: { type: string; first_bar: number; last_bar: number; hand: string; description: string }[];
   tempo_ladder: { percent: 50 | 70 | 100; bpm: number }[];
   drills: GuideDrill[];
 }
 export interface GuideJson {
   piece: { title: string };
+  generator: { kind: 'claude' | 'fallback'; model: string | null; created_at: string };
   sections: GuideSection[];
+}
+
+// lessons: how the person learns a piece, and where they are in each section
+export type LessonPath = 'guided' | 'chunks' | 'section' | 'notes';
+export interface LessonPrefs {
+  path: LessonPath;
+  chunk_bars: 0 | 1 | 2 | 4;
+  hands: 'together' | 'separate';
+  tempo: 50 | 70 | 100;
+}
+export interface SectionLesson {
+  done: string[];
+  at: string | null;
+  updated_at: string | null;
+}
+export interface LessonState {
+  prefs: LessonPrefs | null;
+  sections: Record<string, SectionLesson>;
+}
+export interface TakeResult {
+  type: 'result';
+  take_id: string;
+  summary: { note_accuracy: number; timing_error_beats: number; played_bpm: number; good: number; early: number; late: number; wrong: number; miss: number; expected: number };
+  feedback: { diagnosis: string; drill: string; focus_bar: number | null; hint_level: number; hint: string | null; clean: boolean; demo: { first_bar: number; last_bar: number; tempo_percent: number; hands: ('L' | 'R')[] } | null } | null;
+  progress: { clean: boolean; gate: string[]; events: string[]; gated_run: boolean; section_id: string | null };
+  reward: { score: number; xp: { total: number; parts: { reason: string; xp: number }[] }; level_before: number; level_after: number; streak: number };
 }
 export interface TakeSummaryRow {
   id: string;
@@ -201,15 +251,32 @@ export const api = {
   patchSettings: (patch: SettingsPatch) =>
     request<SettingsPayload>('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),
   midiPorts: () => request<MidiPorts>('/api/midi/ports'),
-  upload: (file: File) => {
+  upload: (file: File, build?: BuildChoice, model?: string) => {
     const form = new FormData();
     form.append('file', file);
-    return request<UploadResult>('/api/pieces', { method: 'POST', body: form });
+    const q = new URLSearchParams();
+    if (build) q.set('build', build);
+    if (model) q.set('model', model);
+    return request<UploadResult>(`/api/pieces${q.size ? `?${q}` : ''}`, { method: 'POST', body: form });
   },
+  claude: () => request<ClaudeInfo>('/api/claude'),
+  lesson: (id: string) => request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson`),
+  saveLessonPrefs: (id: string, prefs: LessonPrefs) =>
+    request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/prefs`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(prefs) }),
+  lessonProgress: (id: string, body: { section_id: string; at?: string; done?: string[]; reset?: boolean }) =>
+    request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  piece: (id: string) => request<{ piece: Piece }>(`/api/pieces/${encodeURIComponent(id)}`),
+  progress: (id: string) => request<{ sections: SectionProgress[]; counts: Record<SectionStatus, number>; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/progress`),
   deletePiece: (id: string) => request<{ deleted: string }>(`/api/pieces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   score: (id: string) => request<ScoreJson>(`/api/pieces/${encodeURIComponent(id)}/score`),
   guide: (id: string) => request<{ guide: GuideJson; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/guide`),
   takes: (id: string) => request<{ takes: TakeSummaryRow[] }>(`/api/pieces/${encodeURIComponent(id)}/takes`),
   take: (id: string, takeId: string) => request<TakeRecord>(`/api/pieces/${encodeURIComponent(id)}/takes/${encodeURIComponent(takeId)}`),
-  regenerate: (id: string) => request<{ model: string }>(`/api/pieces/${encodeURIComponent(id)}/guide/regenerate`, { method: 'POST' }),
+  /** Ask Claude Code to write (or rewrite) the course; runs whenever the CLI is available. */
+  writeWithClaude: (id: string, model?: string) =>
+    request<{ model: string }>(`/api/pieces/${encodeURIComponent(id)}/guide/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: true, model: model || null }),
+    }),
 };

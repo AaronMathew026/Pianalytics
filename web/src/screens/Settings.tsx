@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, ApiError, type MidiPorts, type Role, type Settings, type SettingsPayload } from '../api';
-import { LoadError, Segmented, Switch, toast, useLoad } from '../ui';
+import { BackButton, LoadError, Segmented, Switch, toast, useLoad } from '../ui';
 
 const ROLE_LABEL: Record<Role, string> = { planner: 'Planner', generator: 'Generator', coach: 'Coach', recap: 'Recap' };
 
@@ -59,6 +59,7 @@ export function SettingsScreen({ onSaved }: { onSaved: (s: Settings) => void }) 
 
   return (
     <div className="page">
+      <BackButton fallback="#/" fallbackLabel="Home" />
       <div className="page-head">
         <div>
           <div className="eyebrow">Settings</div>

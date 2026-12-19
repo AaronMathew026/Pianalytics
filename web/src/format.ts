@@ -53,3 +53,9 @@ export const STATUS_LABEL: Record<SectionProgress['status'], string> = {
   mastered: 'Mastered',
   retained: 'Retained',
 };
+
+const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+/** "C4" for middle C (MIDI 60). */
+export function noteName(pitch: number): string {
+  return `${NOTE_NAMES[((pitch % 12) + 12) % 12]}${Math.floor(pitch / 12) - 1}`;
+}
