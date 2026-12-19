@@ -164,11 +164,11 @@ jobs:
       - name: Check the APK's signature
         run: |
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
-          "$apksigner" verify --verbose --print-certs dist/Pianalytics-*-android.apk | grep -E "Verified|Signer #1 certificate (DN|SHA-256)"
+          "$apksigner" verify --verbose --print-certs dist/Pianalytics-*.apk | grep -E "Verified|Signer #1 certificate (DN|SHA-256)"
       - uses: actions/upload-artifact@v7
         with:
           name: android
-          path: dist/Pianalytics-*-android.apk
+          path: dist/Pianalytics-*.apk
           if-no-files-found: error
 
   release:
