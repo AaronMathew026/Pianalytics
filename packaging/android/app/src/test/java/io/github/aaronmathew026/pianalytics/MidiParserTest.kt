@@ -27,10 +27,15 @@ class MidiParserTest {
         val got = parse(
             intArrayOf(0xF8, 0x90, 0xFE, 62, 0xF8, 70), // clock and active sensing inside a note on
             intArrayOf(0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7), // SysEx
-            intArrayOf(0xB0, 64, 127, 0xC0, 5, 0xE0, 0, 64), // sustain pedal, program change, pitch bend
+            intArrayOf(0xB0, 1, 90, 0xC0, 5, 0xE0, 0, 64), // modulation wheel, program change, pitch bend
             intArrayOf(0x91, 50, 40), // note on, channel 2
         )
         assertEquals(listOf(Triple(0x90, 62, 70), Triple(0x91, 50, 40)), got)
+    }
+
+    @Test
+    fun theSustainPedalIsPassedOn() {
+        assertEquals(listOf(Triple(0xB0, 64, 127), Triple(0x90, 60, 80), Triple(0xB0, 64, 0)), parse(intArrayOf(0xB0, 64, 127, 0x90, 60, 80, 0xB0, 64, 0)))
     }
 
     @Test

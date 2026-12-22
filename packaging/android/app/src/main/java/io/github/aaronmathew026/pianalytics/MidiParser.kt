@@ -2,7 +2,8 @@ package io.github.aaronmathew026.pianalytics
 
 /**
  * Reads a MIDI byte stream (running status, real-time bytes and SysEx included, messages split across
- * packets too) and calls [onNote] with (status, data1, data2) for each note on and note off.
+ * packets too) and calls [onNote] with (status, data1, data2) for each note on and note off,
+ * and for the sustain pedal (controller 64).
  */
 class MidiParser(private val onNote: (Int, Int, Int) -> Unit) {
     private var running = 0
@@ -25,7 +26,7 @@ class MidiParser(private val onNote: (Int, Int, Int) -> Unit) {
                     val needed = if (kind == 0xC0 || kind == 0xD0) 1 else 2
                     if (count == needed) {
                         count = 0
-                        if (kind == 0x80 || kind == 0x90) onNote(running, data[0], data[1])
+                        if (kind == 0x80 || kind == 0x90 || (kind == 0xB0 && data[0] == 64)) onNote(running, data[0], data[1])
                     }
                 }
             }
