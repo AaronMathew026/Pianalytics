@@ -5,7 +5,7 @@ The WebSocket handler owns the transport; this class owns the take timeline. Tim
 """
 from __future__ import annotations
 
-from .aligner import Aligner
+from .aligner import Aligner, AlignerConfig
 from .inputs import NoteEvent
 from .score import Score
 from .simulate import PlayedNote
@@ -16,13 +16,14 @@ RESUME_PREROLL = 1.0  # after a pause the take resumes this many seconds earlier
 
 
 class LiveSession:
-    def __init__(self, score: Score, passage: Passage):
+    def __init__(self, score: Score, passage: Passage, config: AlignerConfig | None = None):
         self.score = score
         self.passage = passage
         self.expected = passage.expected(score)
-        self.aligner = Aligner(self.expected)
+        self.aligner = Aligner(self.expected, config)
         self.t0: float | None = None
         self.end_time = passage.end_time(score) + TAIL
+        self.pedal: list[tuple[float, bool]] = []  # sustain pedal moves, kept with the take (not scored)
         self._played: list[list] = []  # [pitch, on, off, velocity] in note-on order (the order fed to the aligner)
         self._open: dict[int, int] = {}  # pitch -> index in _played of the still-held note
         self.finished = False
@@ -64,6 +65,10 @@ class LiveSession:
         if self.t0 is None or self.finished or self.paused:
             return []
         t = ev.t - self.t0
+        if ev.kind == "pedal":
+            down = ev.velocity > 0
+            self.pedal.append((round(t, 4), down))
+            return [{"type": "pedal", "down": down, "time": round(t, 6)}]
         if ev.kind == "on":
             if ev.pitch in self._open:  # re-strike without a note-off: close the previous one
                 self._played[self._open[ev.pitch]][2] = t
@@ -93,7 +98,8 @@ class LiveSession:
         t_end = perf - self.t0 if self.t0 is not None else 0.0
         self.aligner.finish()
         played = [PlayedNote(p, on, off if off is not None else max(on + 0.05, t_end), vel) for p, on, off, vel in self._played]
-        return take_record(self.score, self.passage, self.expected, self.aligner, played)
+        record = take_record(self.score, self.passage, self.expected, self.aligner, played)
+        return record | {"pedal": self.pedal} if self.pedal else record
 
     def _judgement_msg(self, j, ev: NoteEvent | None = None) -> dict:
         msg = {"type": "judgement", **j.to_dict()}

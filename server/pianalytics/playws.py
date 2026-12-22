@@ -10,6 +10,7 @@ Client -> server (JSON):
     {"type": "listen", "source": "midi" | "virtual", "port"?: str}   (note-by-note learning: raw notes, no take)
     {"type": "unlisten"}
     {"type": "ping", "client": float}   (clock sync)
+    A note may carry "age_ms": how long ago the browser saw it (Web MIDI and key presses have their own time stamps).
 Server -> client:
     {"type": "pong", "client", "server_ms"}
     {"type": "started", "passage", "end_time", "expected", "source", "port"?}
@@ -19,6 +20,8 @@ Server -> client:
     {"type": "result", "take_id", "summary", "feedback"?, "latency_ms"}
     {"type": "listening", "source", "port"?}
     {"type": "input", "kind": "on" | "off", "pitch", "velocity"}   (while listening)
+    {"type": "pedal", "down": bool}   (the sustain pedal, in a take or while listening)
+    {"type": "midi", "state": "connected" | "disconnected" | "waiting", "port"?}   (a take pauses on "disconnected")
     {"type": "error", "message", "context"?: "listen"}
 
 Listening and a take never hold the MIDI port at the same time: starting a take closes the listener, and the
@@ -39,9 +42,11 @@ from collections.abc import Callable
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from .inputs import NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs, open_midi_source
+from .inputs import MidiOptions, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs, open_midi_source
 from .score import Score
+from .aligner import AlignerConfig
 from .live import LiveSession
+from .settings import Settings
 from .simulate import PerformerProfile, simulate_performance
 from .takes import Passage
 
@@ -59,7 +64,8 @@ def _latency_stats(values: list[float]) -> dict:
             "max": round(v[-1], 3)}
 
 
-def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_take: FinishTake) -> None:
+def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_take: FinishTake,
+                         settings: Callable[[], Settings] = Settings) -> None:
     @app.get("/api/midi/ports")
     async def midi_ports():
         return await run_in_threadpool(list_midi_inputs)
@@ -129,7 +135,24 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             except asyncio.CancelledError:
                 pass
 
+        def midi_status(state: str, port: str | None) -> None:
+            """The piano went away or came back. A running take pauses, so nothing is marked missed meanwhile."""
+            out.put_nowait({"type": "midi", "state": state, "port": port})
+            s = cur["session"]
+            if state == "disconnected" and s is not None and not s.finished and (msg := s.pause(time.perf_counter())):
+                cur["meta"]["paused"] = True
+                out.put_nowait(msg)
+
+        async def midi_source(req: dict, wait: bool) -> NoteSource:
+            m = (await run_in_threadpool(settings)).midi
+            src = open_midi_source(req.get("port") or None, MidiOptions(m.latency_ms, m.min_velocity, m.debounce_ms), wait)
+            src.on_status = midi_status
+            return src
+
         def listen_sink(ev: NoteEvent) -> None:
+            if ev.kind == "pedal":
+                out.put_nowait({"type": "pedal", "down": ev.velocity > 0})
+                return
             out.put_nowait({"type": "input", "kind": ev.kind, "pitch": ev.pitch, "velocity": ev.velocity})
 
         async def stop_listen() -> None:
@@ -146,7 +169,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if kind != "midi":  # the virtual keyboard is read in the browser itself
                 out.put_nowait({"type": "listening", "source": "virtual"})
                 return
-            source = open_midi_source(req.get("port") or None)
+            source = await midi_source(req, wait=True)
             try:
                 await run_in_threadpool(source.start, listen_sink, loop)
             except Exception as exc:  # e.g. no MIDI device, or the port is busy
@@ -172,8 +195,10 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if tempo not in (50.0, 70.0, 100.0):
                 tempo = max(25.0, min(150.0, tempo))
             hands = req.get("hands", "both") if req.get("hands") in ("L", "R", "both") else "both"
-            passage = Passage(first, last, tempo, float(req.get("lead_in", 2.0)), hands)
-            session = LiveSession(score, passage)
+            passage = Passage(first, last, tempo, max(0.0, min(15.0, float(req.get("lead_in", 2.0)))), hands)
+            prefs = await run_in_threadpool(settings)
+            th = prefs.thresholds()
+            session = LiveSession(score, passage, AlignerConfig.live(th["good_ms"], th["outer_ms"], prefs.midi.follow))
             kind = req.get("source", "virtual")
             source: NoteSource
             if kind == "simulator":
@@ -182,7 +207,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                 t0 = time.perf_counter() + 0.05  # leave the started message time to arrive
                 source = ReplaySource(notes, t0)
             elif kind == "midi":
-                source = open_midi_source(req.get("port") or None)
+                source = await midi_source(req, wait=False)
                 t0 = None
             else:
                 kind = "virtual"
@@ -213,7 +238,8 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                 elif typ == "note":
                     src = cur["source"]
                     if isinstance(src, VirtualSource):
-                        src.feed(req.get("kind", ""), int(req.get("pitch", -1)), int(req.get("velocity", 80)))
+                        src.feed(req.get("kind", ""), int(req.get("pitch", -1)), int(req.get("velocity", 80)),
+                                 float(req.get("age_ms") or 0.0))
                 elif typ == "start":
                     await start_take(req)
                 elif typ == "stop":

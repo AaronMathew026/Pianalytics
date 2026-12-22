@@ -7,25 +7,30 @@ Every source delivers :class:`NoteEvent` objects to a sink on the asyncio event-
 * :class:`ReplaySource` - a simulated pianist replaying a performance from its own thread, the same way the
   MIDI driver thread delivers events, so the live path is exercised end to end without hardware;
 * :class:`MidiInputSource` - the thin adapter for a real USB MIDI piano (mido + python-rtmidi). Its callback
-  runs on rtmidi's thread and hands events to the loop with ``call_soon_threadsafe``.
+  runs on rtmidi's thread and hands events to the loop with ``call_soon_threadsafe``. It survives the piano
+  being unplugged or switched off: a watcher notices, says so, and opens the port again when it comes back.
+
+Every MIDI source runs its messages through one :class:`NoteFilter`, which takes out what is not playing (key
+bounce, ghost touches, hung notes), reads the sustain pedal and corrects for the setup's measured delay.
 
 Real-hardware status: MidiInputSource has only been exercised with injected mido messages; see BUILD.md.
 """
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .simulate import PlayedNote
 
 
 @dataclass(frozen=True, slots=True)
 class NoteEvent:
-    kind: str  # "on" or "off"
+    kind: str  # "on", "off" or "pedal" (velocity 127 down, 0 up)
     pitch: int
     velocity: int
     t: float  # time.perf_counter() when the event reached the app
@@ -33,6 +38,91 @@ class NoteEvent:
 
 
 Sink = Callable[[NoteEvent], None]
+StatusSink = Callable[[str, "str | None"], None]  # ("connected" | "disconnected" | "waiting", port name)
+
+
+@dataclass(frozen=True)
+class MidiOptions:
+    """What Settings say about reading the piano."""
+    latency_ms: float = 0.0  # the setup's delay, measured by the calibration: events are moved this much earlier
+    min_velocity: int = 1  # softer touches are brushes against a key, not notes
+    debounce_ms: float = 30.0  # a second strike of a key this soon is contact bounce; no hand repeats that fast
+
+
+class NoteFilter:
+    """Raw channel messages in, clean note events out. One per connection; pure apart from the time stamp."""
+
+    def __init__(self, options: MidiOptions = MidiOptions(), clock: Callable[[str, int, int], NoteEvent] | None = None):
+        self.o = options
+        self._stamp = clock or now_event
+        self._down: dict[int, float] = {}  # sounding keys -> when struck
+        self._last_on: dict[int, float] = {}
+        self._pedal = False
+
+    def _event(self, kind: str, pitch: int, velocity: int) -> NoteEvent:
+        ev = self._stamp(kind, pitch, velocity)
+        shift = self.o.latency_ms / 1000.0
+        return replace(ev, t=ev.t - shift) if shift else ev
+
+    def message(self, status: int, d1: int, d2: int) -> list[NoteEvent]:
+        kind = status & 0xF0
+        if kind == 0x90 and d2 > 0:
+            return self._on(d1, d2)
+        if kind in (0x80, 0x90):
+            return [self._event("off", d1, 0)] if self._down.pop(d1, None) is not None else []
+        if kind == 0xB0 and d1 == 64:
+            down = d2 >= 64
+            if down == self._pedal:  # a half-pedalling piano sends a stream of values: only the change matters
+                return []
+            self._pedal = down
+            return [self._event("pedal", 0, 127 if down else 0)]
+        if kind == 0xB0 and d1 in (120, 123):  # all sound off, all notes off
+            return self.release_all()
+        return []
+
+    def _on(self, pitch: int, velocity: int) -> list[NoteEvent]:
+        if velocity < self.o.min_velocity:
+            return []
+        ev = self._event("on", pitch, velocity)
+        last = self._last_on.get(pitch)
+        if last is not None and (ev.t - last) * 1000.0 < self.o.debounce_ms:
+            if pitch not in self._down:  # it bounced off and on again: the key is still held
+                self._down[pitch] = ev.t
+            return []
+        self._last_on[pitch] = ev.t
+        self._down[pitch] = ev.t
+        return [ev]
+
+    def release_all(self) -> list[NoteEvent]:
+        """Everything up: the piano went away, or said so. No note is left hanging."""
+        out = [self._event("off", p, 0) for p in self._down]
+        self._down.clear()
+        if self._pedal:
+            self._pedal = False
+            out.append(self._event("pedal", 0, 0))
+        return out
+
+
+# ports a computer offers that no piano is behind
+_NOT_A_PIANO = re.compile(r"midi through|through port|gs wavetable|microsoft|rtmidi|virtual raw|iac driver|network session|announce", re.I)
+
+
+def port_key(name: str) -> str:
+    """A port's name without the numbers the system adds, which change with the socket or the order of plugging in
+    (``Digital Piano:Digital Piano MIDI 1 28:0`` on Linux, ``Digital Piano 1`` on Windows)."""
+    return re.sub(r"(\s+\d+(:\d+)?)+$", "", name).strip().lower()
+
+
+def pick_port(names: list[str], wanted: str | None) -> str | None:
+    """The port to open: the chosen one, the same piano under a new number, else the first that looks like one."""
+    if wanted:
+        if wanted in names:
+            return wanted
+        same = next((n for n in names if port_key(n) == port_key(wanted)), None)
+        if same:
+            return same
+    real = [n for n in names if not _NOT_A_PIANO.search(n)]
+    return next(iter(real or ([] if not wanted else names)), None)
 
 
 def now_event(kind: str, pitch: int, velocity: int) -> NoteEvent:
@@ -41,6 +131,7 @@ def now_event(kind: str, pitch: int, velocity: int) -> NoteEvent:
 
 class NoteSource:
     name = "source"
+    on_status: StatusSink | None = None  # told (on the loop) when a MIDI piano goes away and comes back
 
     def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
         raise NotImplementedError
@@ -59,10 +150,14 @@ class VirtualSource(NoteSource):
     def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
         self._sink = sink
 
-    def feed(self, kind: str, pitch: int, velocity: int = 80) -> None:
-        if self._sink is None or kind not in ("on", "off") or not 0 <= pitch <= 127:
+    def feed(self, kind: str, pitch: int, velocity: int = 80, age_ms: float = 0.0) -> None:
+        """``age_ms``: how long ago the browser saw the event (its own time stamp), so the trip here is not
+        charged to the player."""
+        if self._sink is None or kind not in ("on", "off", "pedal") or not 0 <= pitch <= 127:
             return
-        self._sink(now_event(kind, pitch, max(0, min(127, velocity))))
+        ev = now_event(kind, pitch, max(0, min(127, velocity)))
+        age = max(-100.0, min(250.0, age_ms))
+        self._sink(replace(ev, t=ev.t - age / 1000.0) if age else ev)
 
     def stop(self) -> None:
         self._sink = None
@@ -163,20 +258,23 @@ class MidiBackend:
     def inputs(self) -> dict:
         return _mido_inputs()
 
-    def source(self, port_name: str | None) -> NoteSource:
-        return MidiInputSource(port_name)
+    def source(self, port_name: str | None, options: MidiOptions = MidiOptions(), wait: bool = False) -> NoteSource:
+        return MidiInputSource(port_name, options, wait)
 
 
 midi_backend = MidiBackend()
 
 
 def list_midi_inputs() -> dict:
-    """Input port names for the device picker. Never raises: no backend or no device is a normal state."""
-    return midi_backend.inputs()
+    """Input port names for the device picker, and the one that would be used if none is chosen. Never raises:
+    no backend or no device is a normal state."""
+    found = midi_backend.inputs()
+    return found | {"suggested": pick_port(found["ports"], None)}
 
 
-def open_midi_source(port_name: str | None) -> NoteSource:
-    return midi_backend.source(port_name)
+def open_midi_source(port_name: str | None, options: MidiOptions = MidiOptions(), wait: bool = False) -> NoteSource:
+    """``wait``: start even with no piano connected, and pick it up when it is."""
+    return midi_backend.source(port_name, options, wait)
 
 
 def _mido_inputs() -> dict:
@@ -188,44 +286,88 @@ def _mido_inputs() -> dict:
 
 
 class MidiInputSource(NoteSource):
-    """Thin adapter over mido/python-rtmidi. Only note-on/note-off are forwarded (sustain pedal not scored)."""
+    """A USB MIDI piano through mido/python-rtmidi."""
     name = "midi"
+    WATCH_S = 1.0  # how often to look whether the piano is still there
 
-    def __init__(self, port_name: str | None = None):
+    def __init__(self, port_name: str | None = None, options: MidiOptions = MidiOptions(), wait: bool = False):
+        self.wanted = port_name
         self.port_name = port_name
+        self._wait = wait
+        self._filter = NoteFilter(options)
         self._port = None
         self._sink: Sink | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop = threading.Event()
+        self._watcher: threading.Thread | None = None
+
+    def _call(self, fn, *args) -> None:
+        if self._loop is not None:
+            try:
+                self._loop.call_soon_threadsafe(fn, *args)
+            except RuntimeError:  # the loop has closed
+                pass
+
+    def _emit(self, events: list[NoteEvent]) -> None:
+        sink = self._sink
+        if sink is not None:
+            for ev in events:
+                self._call(sink, ev)
+
+    def _status(self, state: str) -> None:
+        if self.on_status is not None:
+            self._call(self.on_status, state, self.port_name)
 
     def _on_message(self, msg) -> None:
-        """Runs on the rtmidi thread: stamp immediately, hand over to the loop, do nothing else here."""
-        if msg.type == "note_on" and msg.velocity > 0:
-            ev = now_event("on", msg.note, msg.velocity)
-        elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
-            ev = now_event("off", msg.note, 0)
-        else:
-            return
-        loop, sink = self._loop, self._sink
-        if loop is not None and sink is not None:
+        """Runs on the rtmidi thread: stamp and filter at once, hand over to the loop, do nothing else here."""
+        if msg.type in ("note_on", "note_off", "control_change"):
+            b = msg.bytes()
+            self._emit(self._filter.message(b[0], b[1], b[2]))
+
+    def _open(self, names: list[str]) -> bool:
+        import mido
+        name = pick_port(names, self.wanted)
+        if name is None:
+            return False
+        self._port = mido.open_input(name, callback=self._on_message)
+        self.port_name = name
+        return True
+
+    def _close(self) -> None:
+        port, self._port = self._port, None
+        if port is not None:
             try:
-                loop.call_soon_threadsafe(sink, ev)
-            except RuntimeError:
+                port.close()
+            except Exception:  # the driver may already have let go of it
                 pass
 
     def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
         import mido
         self._sink, self._loop = sink, loop
-        names = mido.get_input_names()
-        if not names:
-            raise RuntimeError("no MIDI input devices found: is the piano connected and switched on?")
-        name = self.port_name if self.port_name in names else names[0]
-        self.port_name = name
-        self._port = mido.open_input(name, callback=self._on_message)
+        if not self._open(mido.get_input_names()):
+            if not self._wait:
+                raise RuntimeError("no MIDI input devices found: is the piano connected and switched on?")
+            self._status("waiting")
+        self._watcher = threading.Thread(target=self._watch, name="pianalytics-midi-watch", daemon=True)
+        self._watcher.start()
+
+    def _watch(self) -> None:
+        import mido
+        while not self._stop.wait(self.WATCH_S):
+            try:
+                names = mido.get_input_names()
+                if self._port is not None and self.port_name not in names:
+                    self._close()
+                    self._emit(self._filter.release_all())
+                    self._status("disconnected")
+                elif self._port is None and self._open(names):
+                    self._status("connected")
+            except Exception:  # a driver mid-change: look again in a second
+                continue
 
     def stop(self) -> None:
+        self._stop.set()
         self._sink = None
-        if self._port is not None:
-            try:
-                self._port.close()
-            finally:
-                self._port = None
+        if self._watcher is not None:
+            self._watcher.join(timeout=2.0)
+        self._close()

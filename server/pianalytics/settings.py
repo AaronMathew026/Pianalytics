@@ -1,4 +1,4 @@
-"""User settings: model routing per role, audio, MIDI device, updates, theme and strictness.
+"""User settings: model routing per role, audio, MIDI, look, the falling notes, practice, updates and strictness.
 
 Stored by :class:`pianalytics.store.Store` (one JSON value per section). Every model role starts **off**:
 a fresh install never spends money on model runs until the user switches a role on in Settings, and the
@@ -49,10 +49,46 @@ class AudioSettings(_Strict):
 class MidiSettings(_Strict):
     input_port: str | None = Field(None, max_length=200, description="None: the first input port found.")
     default_source: Literal["virtual", "simulator", "midi"] = "virtual"
+    latency_ms: float = Field(0.0, ge=0.0, le=250.0, description="The setup's delay, measured by the calibration.")
+    min_velocity: int = Field(1, ge=1, le=40, description="Softer touches are ignored.")
+    debounce_ms: float = Field(30.0, ge=0.0, le=80.0, description="A second strike of a key this soon is key bounce.")
+    follow: bool = Field(True, description="Matching drifts with the player and lets chords be rolled.")
 
 
 class UpdateSettings(_Strict):
     auto: bool = Field(True, description="Download new versions in the background and install them when the app closes (Windows).")
+
+
+COLOUR = r"^#[0-9a-f]{6}$"
+
+
+class AppearanceSettings(_Strict):
+    surface: Literal["graphite", "warm", "ink", "midnight"] = "graphite"
+    accent: str = Field("#d0a85c", pattern=COLOUR)
+    text_size: float = Field(1.0, ge=0.85, le=1.3)
+    density: Literal["comfortable", "compact"] = "comfortable"
+    motion: Literal["full", "calm", "off"] = "full"
+    widgets: list[Literal["plan", "goal", "week", "reviews", "recent"]] = Field(
+        ["plan", "goal", "week", "reviews", "recent"], max_length=5, description="Today's panels, in order.")
+
+
+class StageSettings(_Strict):
+    """The falling notes and the keyboard."""
+    right: str = Field("#d9a75a", pattern=COLOUR)
+    left: str = Field("#6f9fd8", pattern=COLOUR)
+    names: Literal["off", "letters", "solfege"] = "off"
+    key_names: bool = True
+    shape: Literal["rounded", "square", "pill"] = "rounded"
+    lookahead: float = Field(3.0, ge=1.0, le=8.0, description="Seconds of music on screen: fewer falls faster.")
+    beat_lines: bool = True
+
+
+class PracticeSettings(_Strict):
+    goal: Literal["minutes", "xp"] = "minutes"
+    goal_amount: int = Field(15, ge=1, le=1000)
+    metronome: bool = False
+    metronome_volume: float = Field(0.6, ge=0.0, le=1.0)
+    count_in: int = Field(1, ge=0, le=2, description="Bars counted before the player starts.")
 
 
 StrictnessPreset = Literal["gentle", "standard", "strict"]
@@ -70,7 +106,10 @@ class Settings(_Strict):
     audio: AudioSettings = AudioSettings()
     midi: MidiSettings = MidiSettings()
     updates: UpdateSettings = UpdateSettings()
-    theme: Literal["dark", "light"] = "dark"
+    appearance: AppearanceSettings = AppearanceSettings()
+    stage: StageSettings = StageSettings()
+    practice: PracticeSettings = PracticeSettings()
+    theme: Literal["dark", "light", "system"] = "dark"
     strictness: StrictnessPreset = "standard"
 
     def thresholds(self) -> dict[str, float]:
@@ -78,3 +117,4 @@ class Settings(_Strict):
 
 
 SECTIONS = tuple(Settings.model_fields)
+DEVICE_SECTIONS = ("midi", "updates", "routing")  # belong to one computer: never synced

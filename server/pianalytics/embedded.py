@@ -23,7 +23,7 @@ import sys
 from collections.abc import Callable
 from urllib.parse import unquote
 
-from .inputs import MidiBackend, NoteSource, Sink, now_event
+from .inputs import MidiBackend, MidiOptions, NoteFilter, NoteSource, Sink, pick_port
 
 _app = None
 
@@ -51,36 +51,65 @@ class AndroidMidiSource(NoteSource):
     name = "midi"
     current: AndroidMidiSource | None = None  # the one source receiving notes from the shell
 
-    def __init__(self, port_name: str | None, shell):
-        self.port_name = port_name
+    def __init__(self, port_name: str | None, shell, options: MidiOptions = MidiOptions(), wait: bool = False):
+        self.wanted = self.port_name = port_name
+        self._wait = wait
+        self._filter = NoteFilter(options)
+        self._open_now = False
+        self._watch: asyncio.Task | None = None
         self._shell = shell
         self._sink: Sink | None = None
 
-    def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
-        names = json.loads(str(self._shell.midiInputs()))
-        if not names:
-            raise RuntimeError("no MIDI input devices found: is the piano connected by USB and switched on?")
-        name = self.port_name if self.port_name in names else names[0]
+    def _connect(self) -> str:
+        """Open the port; returns "" or what is wrong."""
+        name = pick_port(json.loads(str(self._shell.midiInputs())), self.wanted)
+        if name is None:
+            return "no MIDI input devices found: is the piano connected by USB and switched on?"
         error = str(self._shell.openMidi(name) or "")
-        if error:
-            raise RuntimeError(error)
-        self.port_name = name
+        if not error:
+            self.port_name, self._open_now = name, True
+        return error
+
+    def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
         self._sink = sink
+        error = self._connect()
+        if error and not self._wait:
+            self._sink = None
+            raise RuntimeError(error)
         AndroidMidiSource.current = self
+        if error and self.on_status:
+            self.on_status("waiting", self.port_name)
+        self._watch = loop.create_task(self._watch_port()) if loop is not None else None
+
+    async def _watch_port(self) -> None:
+        """Notice the piano being unplugged, and open it again when it is back."""
+        while True:
+            await asyncio.sleep(1.5)
+            here = self.port_name in json.loads(str(self._shell.midiInputs()))
+            if self._open_now and not here:
+                self._open_now = False
+                self._shell.closeMidi()
+                self._emit(self._filter.release_all())
+                state = "disconnected"
+            elif not self._open_now and not self._connect():
+                state = "connected"
+            else:
+                continue
+            if self.on_status:
+                self.on_status(state, self.port_name)
+
+    def _emit(self, events) -> None:
+        for ev in events:
+            if self._sink is not None:
+                self._sink(ev)
 
     def message(self, status: int, data1: int, data2: int) -> None:
-        kind = status & 0xF0
-        if kind == 0x90 and data2 > 0:
-            ev = now_event("on", data1, data2)
-        elif kind == 0x80 or (kind == 0x90 and data2 == 0):
-            ev = now_event("off", data1, 0)
-        else:
-            return
-        if self._sink is not None:
-            self._sink(ev)
+        self._emit(self._filter.message(status, data1, data2))
 
     def stop(self) -> None:
         self._sink = None
+        if self._watch is not None:
+            self._watch.cancel()
         if AndroidMidiSource.current is self:
             AndroidMidiSource.current = None
             self._shell.closeMidi()
@@ -96,11 +125,11 @@ class AndroidMidiBackend(MidiBackend):
         except Exception as exc:
             return {"available": False, "ports": [], "error": f"{type(exc).__name__}: {exc}"}
 
-    def source(self, port_name: str | None) -> NoteSource:
+    def source(self, port_name: str | None, options: MidiOptions = MidiOptions(), wait: bool = False) -> NoteSource:
         shell = _android()
         if shell is None:
             raise RuntimeError("USB MIDI needs the Pianalytics Android app")
-        return AndroidMidiSource(port_name, shell)
+        return AndroidMidiSource(port_name, shell, options, wait)
 
 
 def midi_message(status: int, data1: int, data2: int) -> None:

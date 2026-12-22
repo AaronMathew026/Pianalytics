@@ -90,7 +90,8 @@ def test_midi_adapter_converts_messages_from_its_own_thread():
         await asyncio.sleep(0.01)
         return got
     got = asyncio.run(run())
-    assert [(e.kind, e.pitch) for e in got] == [("on", 60), ("off", 60), ("off", 62)]
+    # a note-off for a key that never went down is dropped
+    assert [(e.kind, e.pitch) for e in got] == [("on", 60), ("off", 60), ("pedal", 0)]
     assert got[0].velocity == 70
 
 
@@ -98,7 +99,7 @@ def test_midi_adapter_without_devices(monkeypatch):
     monkeypatch.setattr(mido, "get_input_names", lambda: [])
     with pytest.raises(RuntimeError, match="no MIDI input devices"):
         MidiInputSource().start(lambda e: None, None)
-    assert list_midi_inputs() == {"available": True, "ports": [], "error": None}
+    assert list_midi_inputs() == {"available": True, "ports": [], "error": None, "suggested": None}
 
 
 # -- end to end over the WebSocket ---------------------------------------------------------------------
@@ -209,8 +210,9 @@ def test_ws_listen_without_a_piano(client_and_piece, monkeypatch):
     monkeypatch.setattr(mido, "get_input_names", lambda: [])
     with client.websocket_connect("/ws/play") as ws:
         ws.send_json({"type": "listen", "source": "midi"})
-        err = ws.receive_json()
-        assert err["type"] == "error" and err["context"] == "listen" and "no MIDI input devices" in err["message"]
+        # it waits, and picks the piano up when it is switched on
+        got = [ws.receive_json(), ws.receive_json()]
+        assert {m["type"]: m.get("state") for m in got} == {"midi": "waiting", "listening": None}
 
 
 # -- pausing a take ---------------------------------------------------------------------------------------

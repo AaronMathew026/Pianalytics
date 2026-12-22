@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from .guide import Section
+from .theory import midi_note_to_name
 
 ESCALATE_AT = 3  # failures in a row at one bar before the hint ladder starts
 LEVEL_NUDGE, LEVEL_NAME, LEVEL_DEMO = 1, 2, 3
@@ -115,11 +116,21 @@ def coach(summary: dict, *, section: Section | None, streaks: dict[int, int], be
     timing_h = max(off_by_hand, key=lambda h: abs(off_by_hand[h])) if off_by_hand else None
     off_ms = (off_by_hand.get(timing_h, worst["mean_offset"]) if timing_h else worst["mean_offset"]) * 1000
 
-    if worst["miss"] and worst["miss"] >= worst["wrong"]:
+    # a wrong note in place of a written one is counted wrong *and* missed: that is one slip, not a dropped note
+    dropped = worst["miss"] - sum(s["count"] for s in worst.get("slips", []))
+    if dropped > 0 and dropped >= worst["wrong"]:
         diagnosis = f"Bar {b}: your {_hand_word(miss_h)} drops notes ({worst['miss']} of {worst['expected']} missing)."
         kind = "miss"
     elif worst["wrong"]:
-        diagnosis = f"Bar {b}: wrong notes in the {_hand_word(wrong_h)} ({worst['wrong']}); the right pitch came too early or not at all."
+        slip = next(iter(worst.get("slips", [])), None)
+        if slip:
+            played, written = slip["played"], slip["written"]
+            octave = abs(played - written) == 12
+            times = f", {slip['count']} times" if slip["count"] > 1 else ""
+            diagnosis = (f"Bar {b}: {midi_note_to_name(written)} in the wrong octave in the {_hand_word(wrong_h)}{times}." if octave else
+                         f"Bar {b}: you play {midi_note_to_name(played)} where {midi_note_to_name(written)} is written ({_hand_word(wrong_h)}{times}).")
+        else:
+            diagnosis = f"Bar {b}: wrong notes in the {_hand_word(wrong_h)} ({worst['wrong']}); the right pitch came too early or not at all."
         kind = "wrong"
     elif off_ms < 0:
         diagnosis = f"Bar {b}: you rush; the {_hand_word(timing_h)} lands about {abs(off_ms):.0f} ms early."

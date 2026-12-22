@@ -373,7 +373,8 @@ class Teacher:
                 "score": points, "xp": award.total, "feedback": feedback.to_dict()})
             if review is not None:
                 self.store.add_review(piece_id, review[0], review[1], today.isoformat(), check.clean, take_id)
-            profile = self.store.record_practice(today, points, award.total)
+            seconds = max(0.0, passage.end_time(score) - passage.lead_in)
+            profile = self.store.record_practice(today, points, award.total, seconds=seconds, piece_id=piece_id, take_id=take_id)
             self.store.mark_played(piece_id)
         return {"take_id": take_id, "feedback": feedback.to_dict(),
                 "progress": {"clean": check.clean, "gate": check.reasons, "events": events, "gated_run": whole,

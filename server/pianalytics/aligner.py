@@ -13,6 +13,17 @@ Rules (teaching plan, "Live listen"):
   * an expected note never matched becomes MISS when its window closes, i.e. once time passes
     expected + 120 ms.
 
+Two live-play refinements are off by default (``AlignerConfig``) and switched on for real takes:
+
+  * ``follow``: the matching window drifts with the player. A steady lag (or a slowly slackening pulse) keeps
+    matching, up to ``follow`` seconds beyond the outer window, instead of turning every note into a wrong note
+    plus a miss. The verdict is still judged against the beat: such notes are EARLY or LATE, never GOOD;
+  * ``chord_spread``: once one note of a chord is played, the others stay open for this long, so a rolled chord
+    counts as the chord.
+
+A wrong note that lands where an unplayed note is written also says which (``written``), so the coach can say
+"F where E is written" rather than "a wrong note".
+
 Note-offs are not scored. Each method is O(log n + k) where k is the number of same-pitch notes in
 the window, so a few thousand events per minute cost microseconds each.
 """
@@ -22,6 +33,7 @@ import bisect
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from statistics import median
 
 EPS = 1e-9
 
@@ -55,6 +67,7 @@ class Judgement:
     offset: float | None = None  # played - expected, seconds; None for WRONG and MISS
     bar: int | None = None
     hand: str | None = None
+    written: int | None = None  # WRONG: the pitch written where this one was played, if one was still due
 
     def to_dict(self) -> dict:
         return {
@@ -62,7 +75,7 @@ class Judgement:
             "expected_id": self.expected_id,
             "offset": None if self.offset is None else round(self.offset, 6),
             "bar": self.bar, "hand": self.hand,
-        }
+        } | ({} if self.written is None else {"written": self.written})
 
 
 @dataclass(frozen=True)
@@ -70,6 +83,17 @@ class AlignerConfig:
     good_window: float = 0.060
     outer_window: float = 0.120
     wrong_note_context: float = 0.5  # how far to look for the bar/hand a wrong note belongs to
+    follow: float = 0.0  # how far (s) the matching window may drift with the player; 0 = fixed to the beat
+    chord_spread: float = 0.0  # how long (s) after a chord's first note its others may still come
+
+    @classmethod
+    def live(cls, good_ms: float = 60, outer_ms: float = 120, follow: bool = True) -> "AlignerConfig":
+        return cls(good_ms / 1000, outer_ms / 1000, follow=0.10 if follow else 0.0, chord_spread=0.16 if follow else 0.0)
+
+
+FOLLOW_RATE = 0.25  # weight of each new offset in the running drift
+CHORD_EPS = 0.035  # expected notes starting this close together are one chord
+SLIP_SEMITONES = 12  # a wrong note further than this from the written one is not a slip for it
 
 
 class Aligner:
@@ -83,6 +107,12 @@ class Aligner:
             times, idxs = self._by_pitch.setdefault(e.pitch, ([], []))
             times.append(e.time)
             idxs.append(i)
+        self.drift = 0.0  # running estimate of how late (+) or early (-) the player is, seconds
+        self._chord: list[int] = []  # expected index -> index of the first note of its chord
+        for i, t in enumerate(self._times):
+            first = self._chord[i - 1] if i and t - self._times[self._chord[i - 1]] <= CHORD_EPS else i
+            self._chord.append(first)
+        self._struck: dict[int, float] = {}  # chord -> when its first note was played
         self._sweep = 0  # every expected note before this index is matched or already declared missed
         self.judgements: list[Judgement] = []
 
@@ -91,26 +121,32 @@ class Aligner:
         """Score one played note at time ``t``. Returns misses closed by ``t`` first, then its verdict."""
         out = self.advance(t)
         w = self.config.outer_window
+        early, late = w + max(0.0, -self.drift), w + max(0.0, self.drift)
+        reach = late + self.config.chord_spread
         best: int | None = None
         best_dist = 0.0
         entry = self._by_pitch.get(pitch)
         if entry:
             times, idxs = entry
-            j = bisect.bisect_left(times, t - w - EPS)
-            while j < len(times) and times[j] <= t + w + EPS:
+            j = bisect.bisect_left(times, t - reach - EPS)
+            while j < len(times) and times[j] <= t + early + EPS:
                 i = idxs[j]
-                if not self._matched[i]:
-                    dist = abs(t - times[j])
+                if not self._matched[i] and t <= self._closes(i) + EPS:
+                    dist = abs(t - self.drift - times[j])
                     if best is None or dist < best_dist - EPS:
                         best, best_dist = i, dist
                 j += 1
         if best is None:
             bar, hand = self._context(pitch, t)
-            j_ = Judgement(Verdict.WRONG, pitch, t, bar=bar, hand=hand)
+            j_ = Judgement(Verdict.WRONG, pitch, t, bar=bar, hand=hand, written=self._written(pitch, t))
         else:
             self._matched[best] = True
             e = self.expected[best]
             offset = t - e.time
+            if self.config.follow:
+                step = FOLLOW_RATE * (offset - self.drift)
+                self.drift = max(-self.config.follow, min(self.config.follow, self.drift + step))
+            self._struck.setdefault(self._chord[best], t)
             if abs(offset) <= self.config.good_window + EPS:
                 v = Verdict.GOOD
             else:
@@ -123,8 +159,7 @@ class Aligner:
     def advance(self, t: float) -> list[Judgement]:
         """Declare MISS for every unmatched expected note whose window closed before ``t``."""
         out: list[Judgement] = []
-        w = self.config.outer_window
-        while self._sweep < len(self.expected) and self._times[self._sweep] + w < t - EPS:
+        while self._sweep < len(self.expected) and self._closes(self._sweep) < t - EPS:
             i = self._sweep
             if not self._matched[i]:
                 self._matched[i] = True
@@ -149,6 +184,20 @@ class Aligner:
         return (self._times[-1] if self._times else 0.0) + self.config.outer_window
 
     # -- helpers -------------------------------------------------------------------------------------
+    def _closes(self, i: int) -> float:
+        """When expected note ``i`` stops being playable."""
+        end = self._times[i] + self.config.outer_window + max(0.0, self.drift)
+        struck = self._struck.get(self._chord[i]) if self.config.chord_spread else None
+        return end if struck is None else max(end, struck + self.config.chord_spread)
+
+    def _written(self, pitch: int, t: float) -> int | None:
+        """The unplayed note this wrong one most plausibly stood for: due now, and near in pitch."""
+        w = self.config.outer_window
+        lo, hi = bisect.bisect_left(self._times, t - self.drift - w - EPS), bisect.bisect_right(self._times, t - self.drift + w + EPS)
+        due = [e for i, e in enumerate(self.expected[lo:hi], lo)
+               if not self._matched[i] and 0 < abs(e.pitch - pitch) <= SLIP_SEMITONES]
+        return min(due, key=lambda e: (abs(e.pitch - pitch), abs(e.time - t))).pitch if due else None
+
     def _context(self, pitch: int, t: float) -> tuple[int | None, str | None]:
         """Bar and hand a wrong note most plausibly belongs to: the nearest expected note in pitch among
         those close in time, else the nearest in time."""
@@ -190,6 +239,7 @@ class BarStats:
     wrong_hands: dict[str, int] = field(default_factory=dict)
     miss_hands: dict[str, int] = field(default_factory=dict)
     offsets_by_hand: dict[str, list[float]] = field(default_factory=dict)
+    slips: dict[tuple[int, int], int] = field(default_factory=dict)  # (played, written) -> times
 
     @property
     def hits(self) -> int:
@@ -217,6 +267,8 @@ class BarStats:
             "mean_abs_offset": round(self.mean_abs_offset, 4),
             "wrong_hands": dict(self.wrong_hands), "miss_hands": dict(self.miss_hands),
             "mean_offset_by_hand": {h: round(sum(o) / len(o), 4) for h, o in self.offsets_by_hand.items() if o},
+            "slips": [{"played": p, "written": w, "count": n}
+                      for (p, w), n in sorted(self.slips.items(), key=lambda kv: -kv[1])[:4]],
         }
 
 
@@ -234,6 +286,8 @@ class TakeSummary:
     tempo_ratio: float  # played tempo / take tempo, from the slope of played vs expected times
     played_bpm: float
     bars: dict[int, BarStats]
+    bias_ms: float = 0.0  # median signed offset of the hits: a steady lag is the player's pulse or the setup's delay
+    spread_ms: float = 0.0  # median distance from that bias: how even the timing is, whatever the lag
 
     def to_dict(self) -> dict:
         return {
@@ -242,6 +296,7 @@ class TakeSummary:
             "note_accuracy": round(self.note_accuracy, 4),
             "timing_error_beats": round(self.timing_error_beats, 4),
             "tempo_ratio": round(self.tempo_ratio, 4), "played_bpm": round(self.played_bpm, 2),
+            "bias_ms": round(self.bias_ms, 1), "spread_ms": round(self.spread_ms, 1),
             "bars": [b.to_dict() for b in sorted(self.bars.values(), key=lambda b: b.bar)],
         }
 
@@ -258,7 +313,7 @@ def summarize(expected: Sequence[ExpectedNote], judgements: Iterable[Judgement],
         bars.setdefault(e.bar, BarStats(e.bar)).expected += 1
     pairs: list[tuple[float, float]] = []
     totals = dict.fromkeys(("good", "early", "late", "wrong", "miss"), 0)
-    abs_offsets: list[float] = []
+    offsets: list[float] = []
     for j in judgements:
         bar = j.bar if j.bar is not None else 0
         bs = bars.setdefault(bar, BarStats(bar))
@@ -269,22 +324,26 @@ def summarize(expected: Sequence[ExpectedNote], judgements: Iterable[Judgement],
         if j.verdict in HITS and j.offset is not None:
             bs.offsets.append(j.offset)
             bs.offsets_by_hand.setdefault(hand, []).append(j.offset)
-            abs_offsets.append(abs(j.offset))
+            offsets.append(j.offset)
             pairs.append((exp_by_id[j.expected_id].time, j.time))
         elif j.verdict is Verdict.WRONG:
             bs.wrong_hands[hand] = bs.wrong_hands.get(hand, 0) + 1
+            if j.written is not None:
+                bs.slips[(j.pitch, j.written)] = bs.slips.get((j.pitch, j.written), 0) + 1
         elif j.verdict is Verdict.MISS:
             bs.miss_hands[hand] = bs.miss_hands.get(hand, 0) + 1
     hits = totals["good"] + totals["early"] + totals["late"]
     n_exp = len(expected)
     denom = n_exp + totals["wrong"]
     ratio = _tempo_ratio(pairs)
+    bias = median(offsets) if offsets else 0.0
+    spread = median(abs(o - bias) for o in offsets) if offsets else 0.0
     return TakeSummary(
         expected=n_exp, hits=hits, good=totals["good"], early=totals["early"], late=totals["late"],
         wrong=totals["wrong"], miss=totals["miss"],
         note_accuracy=hits / denom if denom else 1.0,
-        timing_error_beats=(sum(abs_offsets) / len(abs_offsets) / beat_seconds) if abs_offsets else 0.0,
-        tempo_ratio=ratio, played_bpm=take_bpm * ratio, bars=bars,
+        timing_error_beats=(sum(map(abs, offsets)) / len(offsets) / beat_seconds) if offsets else 0.0,
+        tempo_ratio=ratio, played_bpm=take_bpm * ratio, bars=bars, bias_ms=bias * 1000, spread_ms=spread * 1000,
     )
 
 

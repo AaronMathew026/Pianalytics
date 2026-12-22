@@ -8,13 +8,15 @@ from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException, UploadFile
+from fastapi import Body, FastAPI, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import __version__
+from .api_me import goal_today, register_me
+from .cloud import register_cloud
 from .lesson import SECTION_ID, LessonPrefs, LessonState, ProgressUpdate, apply_progress, load_state, set_section_mode
 from .playws import register_play_socket
 from .settings import MODEL_NAME_PATTERN, ROLE_PURPOSE, ROLES, STRICTNESS
@@ -75,6 +77,15 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
     app = FastAPI(title="Pianalytics", version=__version__, lifespan=lifespan)
     app.state.store = store
     app.state.teacher = teacher
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        """Changes are accepted from this app's own page only, not from another site open in the same browser."""
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin.partition("://")[2] != request.headers.get("host"):
+            return JSONResponse({"detail": "refused: the request came from another site"}, 403)
+        return await call_next(request)
+
     app.state.updater = None  # the desktop shell sets one (pianalytics.updater); elsewhere updates are not handled here
 
     def _piece_or_404(piece_id: str):
@@ -288,7 +299,10 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
             recent = [p for p in store.pieces() if p.last_played_at][:5]
             return {"profile": store.profile(d), "week": week_summary(store.takes(since_day=(d - timedelta(days=6)).isoformat()), d),
                     "recent": [{"piece": p.to_dict()} | _piece_progress(p.id) for p in recent],
-                    "pieces": len(store.pieces()), "reviews_due": len(store.review_queue(d))}
+                    "pieces": len(store.pieces()), "reviews_due": len(store.review_queue(d)),
+                    "reviews": store.review_queue(d)[:6], "goal": goal_today(store, d),
+                    "days": store.days((d - timedelta(days=6)).isoformat()), "today": d.isoformat(),
+                    "plan": teacher.plan(recent[0].id) if recent else None}
         return await run_in_threadpool(build)
 
     # -- the app: version and updates (Windows desktop; Android updates itself natively) ----------------------
@@ -334,7 +348,9 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
             raise HTTPException(422, str(exc)) from None
         return _settings_payload(s)
 
-    register_play_socket(app, store.score, teacher.after_take)
+    register_me(app, store, teacher, clock)
+    register_cloud(app, store, teacher)
+    register_play_socket(app, store.score, teacher.after_take, store.settings)
 
     if (WEB_DIR / "index.html").exists():
         if (WEB_DIR / "assets").is_dir():  # the Vite build: hashed bundles under /assets, hash routing in the page

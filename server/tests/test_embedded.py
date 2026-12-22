@@ -93,15 +93,16 @@ def test_usb_midi_comes_from_the_android_shell(app, monkeypatch):
     assert inputs.list_midi_inputs()["available"] is False  # no shell: a plain browser
     shell = FakeShell()
     monkeypatch.setattr(embedded, "_android", lambda: shell)
-    assert inputs.list_midi_inputs() == {"available": True, "ports": ["Digital Piano MIDI 1"], "error": None}
+    assert inputs.list_midi_inputs() == {"available": True, "ports": ["Digital Piano MIDI 1"], "error": None,
+                                         "suggested": "Digital Piano MIDI 1"}
     src = inputs.open_midi_source(None)
     events = []
     src.start(events.append, None)
     assert shell.opened == ["Digital Piano MIDI 1"]
     embedded.midi_message(0x90, 60, 100)  # note on
     embedded.midi_message(0x90, 60, 0)  # note on with velocity 0 is a note off
-    embedded.midi_message(0xB0, 64, 127)  # the sustain pedal is not scored
-    assert [(e.kind, e.pitch, e.velocity) for e in events] == [("on", 60, 100), ("off", 60, 0)]
+    embedded.midi_message(0xB0, 64, 127)  # the sustain pedal
+    assert [(e.kind, e.pitch, e.velocity) for e in events] == [("on", 60, 100), ("off", 60, 0), ("pedal", 0, 127)]
     src.stop()
     embedded.midi_message(0x90, 62, 100)
-    assert len(events) == 2 and shell.opened[-1] is None
+    assert len(events) == 3 and shell.opened[-1] is None

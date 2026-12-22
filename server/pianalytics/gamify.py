@@ -24,6 +24,16 @@ XP_SECTION_MASTERED = 100
 XP_REVIEW_PASSED = 40
 XP_FIRST_TAKE_OF_DAY = 15
 
+# practice away from a piece: XP per right answer (or note), and the most one session can earn
+DRILL_XP: dict[str, tuple[float, int]] = {
+    "sight": (1.0, 60),  # sight reading
+    "ear": (2.0, 60),  # ear training
+    "scales": (0.5, 60),  # scales, chords and arpeggios
+    "notes": (0.25, 40),  # a lesson step played note by note
+    "free": (0.0, 15),  # free play earns by the minute
+}
+XP_FREE_PER_MINUTE = 1.0
+
 LEVEL_BASE = 100
 LEVEL_EXPONENT = 1.6
 
@@ -55,6 +65,16 @@ def xp_for_take(score: int, *, clean: bool = False, climbed: bool = False, maste
                              (first_take_today, "first take today", XP_FIRST_TAKE_OF_DAY)):
         if flag:
             parts.append((reason, xp))
+    return XpAward(sum(x for _, x in parts), parts)
+
+
+def xp_for_drill(kind: str, correct: int, total: int, seconds: float, *, first_today: bool = False) -> XpAward:
+    """XP for one drill session, scaled by accuracy so that guessing does not pay."""
+    each, cap = DRILL_XP[kind]
+    accuracy = correct / total if total else 1.0
+    earned = correct * each * accuracy if each else seconds / 60 * XP_FREE_PER_MINUTE
+    parts = [(reason, xp) for reason, xp in (("practice", min(cap, round(earned))),
+                                             ("first practice today", XP_FIRST_TAKE_OF_DAY if first_today else 0)) if xp]
     return XpAward(sum(x for _, x in parts), parts)
 
 
@@ -118,3 +138,11 @@ class Streak:
         else:
             cur = 1
         return Streak(cur, max(self.best, cur), t)
+
+
+def streak_from_days(days: list[str]) -> Streak:
+    """The streak from every practice day (ISO dates, any order)."""
+    s = Streak()
+    for d in sorted(set(days)):
+        s = s.practised(date.fromisoformat(d))
+    return s
