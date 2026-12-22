@@ -94,4 +94,4 @@ def test_an_older_database_keeps_its_totals_and_streak(tmp_path):
         p = store.profile(date(2026, 12, 9))
         assert (p["level"]["xp"], p["lifetime_score"], p["takes"], p["streak"]["current"], p["streak"]["best"]) == (500, 1200, 9, 3, 12)
         assert p["seconds"] == 60 and store.settings().theme == "light" and store.piece(piece.id).tags == ()
-    assert json.dumps(store.activity("2026-12-07")[0]["detail"]) == '{"takes": 7}'
+    assert json.dumps(store.activity("2026-12-07", "earlier")[0]["detail"]) == '{"takes": 7}'
