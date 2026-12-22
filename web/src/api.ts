@@ -1,5 +1,7 @@
 // Typed access to the Python server's HTTP API. Shapes mirror server/pianalytics/server.py.
 
+import type { Crop } from './crop';
+
 export interface LevelInfo {
   level: number;
   xp: number;
@@ -7,15 +9,41 @@ export interface LevelInfo {
   next_level_at: number;
   progress: number;
 }
+export type ArtKind = 'notes' | 'keys' | 'strings' | 'waves' | 'staff' | 'initial' | 'plain';
+export interface PictureMeta {
+  kind: 'picture' | ArtKind;
+  colour: string | null;
+  crop: Crop | null;
+  dim: number;
+  notes: boolean;
+}
+/** ``v``: a version for the address of its picture; null for a drawn cover */
+export type Cover = PictureMeta & { v: string | null };
+export type Fact = 'level' | 'score' | 'practised' | 'takes' | 'streak' | 'mastered' | 'pieces';
+/** The person's own choices for their profile; kept with it, on the server too. */
+export interface ProfileLook {
+  banner?: string;
+  banner_colour?: string | null;
+  shape?: 'circle' | 'rounded' | 'square';
+  ring?: 'none' | 'thin' | 'thick';
+  ring_colour?: string | null;
+  mark?: string;
+  mark_colour?: string | null;
+  facts?: Fact[];
+  pin?: string | null;
+  [other: string]: unknown;
+}
 export interface Person {
   name: string;
   bio: string;
   visible: boolean;
-  custom: { banner?: string } & Record<string, unknown>;
+  custom: ProfileLook;
   updated_at: number;
   /** SHA-256 of the pictures, or null: a cache key for /api/profile/avatar and /banner */
   avatar: string | null;
   banner: string | null;
+  /** what is kept of the pictures: the crop, and whether the original is here to crop again */
+  pictures: Partial<Record<'avatar' | 'banner' | 'background', { meta: PictureMeta; v: string; source: boolean }>>;
 }
 export interface Profile {
   person: Person;
@@ -52,6 +80,8 @@ export interface Piece {
   composer: string;
   tags: string[];
   favourite: boolean;
+  /** its own cover; null: the library's usual one */
+  cover: Cover | null;
 }
 export type SectionStatus = 'locked' | 'learning' | 'mastered' | 'retained';
 export interface SectionProgress {
@@ -143,6 +173,8 @@ export interface UpdateStatus {
   current: string;
   latest?: string | null;
   error?: string | null;
+  /** of the download, 0 to 1 */
+  progress?: number | null;
   can_install?: boolean;
   auto?: boolean;
   checked_at?: number | null;
@@ -317,6 +349,18 @@ export interface RoleRouting {
   model: string;
   fallback: boolean;
 }
+export type MenuItem = 'library' | 'skills' | 'progress' | 'community';
+export type CardPart = 'details' | 'progress' | 'tags' | 'buttons';
+export interface SavedTheme {
+  name: string;
+  theme: 'dark' | 'light' | 'system';
+  surface: 'graphite' | 'warm' | 'ink' | 'midnight';
+  accent: string;
+  right: string;
+  left: string;
+  headings: 'serif' | 'sans';
+  corners: 'sharp' | 'soft' | 'round';
+}
 export type Widget = 'plan' | 'goal' | 'week' | 'reviews' | 'recent';
 export interface Settings {
   routing: Record<Role, RoleRouting>;
@@ -341,6 +385,18 @@ export interface Settings {
     lookahead: number;
     beat_lines: boolean;
   };
+  look: {
+    headings: 'serif' | 'sans';
+    corners: 'sharp' | 'soft' | 'round';
+    menu: MenuItem[];
+    page_dim: number;
+    page_blur: number;
+    backdrop: 'plain' | 'cover';
+    backdrop_dim: number;
+    themes: SavedTheme[];
+  };
+  library: { layout: 'cards' | 'covers' | 'list'; art: ArtKind; art_colour: string | null; show: CardPart[] };
+  device: { same_look: boolean; start: 'home' | 'library' | 'skills' };
   practice: { goal: 'minutes' | 'xp'; goal_amount: number; metronome: boolean; metronome_volume: number; count_in: number };
   theme: 'dark' | 'light' | 'system';
   strictness: 'gentle' | 'standard' | 'strict';
@@ -549,6 +605,8 @@ export const api = {
   patchProfile: (p: Partial<Pick<Person, 'name' | 'bio' | 'visible' | 'custom'>>) => request<Profile>('/api/profile', json('PATCH', p)),
   setImage: (kind: 'avatar' | 'banner', image: Blob) => request<Person>(`/api/profile/${kind}`, { method: 'PUT', body: image }),
   removeImage: (kind: 'avatar' | 'banner') => request<Person>(`/api/profile/${kind}`, { method: 'DELETE' }),
+  setPicture: (key: string, body: { meta: Partial<PictureMeta>; image?: string; source?: string }) => request<{ cover: Cover | null }>(`/api/pictures/${encodeURIComponent(key)}`, json('PUT', body)),
+  removePicture: (key: string) => request<void>(`/api/pictures/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   overall: () => request<Progress>('/api/progress'),
   recap: (id: string) => request<Recap>(`/api/pieces/${encodeURIComponent(id)}/recap?voice=true`),
   drill: (d: { kind: DrillKind; seconds: number; correct?: number; total?: number; label?: string; piece_id?: string }) => request<DrillResult>('/api/activity', json('POST', d)),
@@ -560,6 +618,9 @@ export const api = {
     signIn: (body: { server: string; username: string; password: string; create: boolean; add?: boolean }) => request<CloudStatus>('/api/cloud/sign-in', json('POST', body)),
     signOut: () => request<CloudStatus>('/api/cloud/sign-out', { method: 'POST' }),
     sync: () => request<CloudStatus & { received: number; sent: number }>('/api/cloud/sync', { method: 'POST' }),
+    sessions: () => request<{ sessions: { id: number; device: string; created_at: number; last_seen: number; current: boolean }[] }>('/api/cloud/sessions'),
+    endSession: (id: number) => request<void>(`/api/cloud/sessions/${id}`, { method: 'DELETE' }),
+    password: (current: string, next: string) => request<void>('/api/cloud/password', json('POST', { current, new: next })),
     leaderboard: (period: 'week' | 'month' | 'all') => request<{ people: LeaderRow[] }>(`/api/cloud/leaderboard?period=${period}`),
     shared: (q: string) => request<{ pieces: SharedPiece[] }>(`/api/cloud/shared?q=${encodeURIComponent(q)}`),
     add: (id: number) => request<{ piece: Piece; created: boolean }>(`/api/cloud/shared/${id}/add`, { method: 'POST' }),
@@ -579,7 +640,7 @@ export const api = {
   },
   claude: () => request<ClaudeInfo>('/api/claude'),
   app: () => request<AppInfo>('/api/app'),
-  checkUpdate: () => request<{ update: UpdateStatus }>('/api/app/update/check', { method: 'POST' }),
+  checkUpdate: (download = false) => request<{ update: UpdateStatus }>(`/api/app/update/check?download=${download}`, { method: 'POST' }),
   installUpdate: () => request<{ update: UpdateStatus }>('/api/app/update/install', { method: 'POST' }),
   lesson: (id: string) => request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson`),
   saveSectionMode: (id: string, sectionId: string, mode: LessonPrefs) =>

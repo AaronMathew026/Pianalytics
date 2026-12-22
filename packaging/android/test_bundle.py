@@ -9,6 +9,7 @@ shell. This tests the page the app shows; it does not test the Android shell its
 """
 from __future__ import annotations
 
+import base64
 import functools
 import http.server
 import sys
@@ -26,6 +27,21 @@ from serve_bundle import Handler  # noqa: E402
 
 from pianalytics.midigen import generate_test_piece  # noqa: E402
 
+UPDATES = """(() => {
+  let u = { state: 'idle', current: '3.0.0', latest: null, error: null, can_install: true, auto: true }, fail = false;
+  window.__installed = 0;
+  window.__fail = () => { fail = true; u = { ...u, state: 'idle', latest: null }; };
+  window.PianalyticsUpdates = {
+    status: () => JSON.stringify(u),
+    check: () => {
+      u = { ...u, state: 'checking', error: null };
+      if (fail) return void setTimeout(() => (u = { ...u, state: 'error', error: 'GitHub could not be reached. Is this device online?' }), 300);
+      setTimeout(() => (u = { ...u, state: 'downloading', latest: '9.0.0', progress: 0.4 }), 300);
+      setTimeout(() => (u = { ...u, state: 'ready', progress: null }), 2600);
+    },
+    install: () => void window.__installed++,
+  };
+})()"""
 TAKE = """async ([pid, pause]) => new Promise((resolve) => {
   const ws = new WebSocket(`ws://${location.host}/ws/play`); const seen = [];
   ws.onopen = () => ws.send(JSON.stringify({type: 'start', piece_id: pid, first_bar: 1, last_bar: 2, tempo_percent: 100,
@@ -152,6 +168,40 @@ def main() -> None:
         page.wait_for_selector("#pianalytics-boot", state="detached", timeout=120000)
         page.wait_for_function("() => [...document.querySelectorAll('.avatar img, .avatar')].some((e) => /blob:/.test(e.src || e.style.backgroundImage))", timeout=10000)
         check(True, "the profile picture shows")
+        # a photo cut to fit, and a cover: chosen, cropped and shown
+        photo = page.evaluate("""() => { const c = document.createElement('canvas'); c.width = 900; c.height = 600; const x = c.getContext('2d');
+          x.fillStyle = '#a63'; x.fillRect(0, 0, 900, 600); return c.toDataURL('image/jpeg').split(',')[1]; }""")
+        picture = {"name": "p.jpg", "mimeType": "image/jpeg", "buffer": base64.b64decode(photo)}
+        page.set_input_files("input[aria-label='Choose a banner picture']", picture)
+        page.click("dialog[open] .btn.primary:not([disabled])")
+        page.wait_for_selector(".banner > img[src^='blob:']", timeout=10000)
+        page.goto(f"{base}/#/piece/{pid}")
+        page.click(".piece-thumb")
+        page.set_input_files("dialog[open] input[type=file]", picture)
+        page.click("dialog[open] .btn.primary:not([disabled])")
+        page.wait_for_selector("dialog[open] .cover-kinds")
+        page.click("dialog[open] .btn.primary")
+        page.wait_for_selector(".piece-thumb img[src^='blob:']", timeout=10000)
+        check(True, "a banner is cut to fit, and a piece gets a cover of its own")
+
+        # looking for a new version: Settings and the notice talk to the shell (Updater.kt)
+        new = browser.new_page()
+        new.on("pageerror", lambda e: errors.append(f"page error: {e}"))
+        new.add_init_script(UPDATES)
+        new.goto(base + "/#/settings")
+        new.wait_for_selector("#pianalytics-boot", state="detached", timeout=120000)
+        new.click(".settings-nav button:has-text('About')")
+        new.click("button:has-text('Check now')")
+        new.wait_for_selector("text=Downloading Pianalytics 9.0.0, 40%", timeout=5000)
+        new.wait_for_selector(".update-banner >> text=9.0.0", timeout=8000)
+        new.click("button:has-text('Install 9.0.0')")
+        new.wait_for_function("() => window.__installed === 1")
+        new.evaluate("() => { __fail(); }")
+        new.click("button:has-text('Check now')", timeout=20000)
+        new.wait_for_selector("text=GitHub could not be reached", timeout=8000)
+        check(True, "Check now: progress, the notice, Install, and why a check failed")
+        new.close()
+
         for screen in ("", "library", "skills", "skills/free", "skills/sight", "progress", "settings", f"play/{pid}", f"learn/{pid}"):
             page.goto(f"{base}/#/{screen}")
             page.wait_for_timeout(700)

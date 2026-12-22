@@ -1,6 +1,31 @@
 Pianalytics {VERSION}: a piano teacher for the computer or phone next to your digital piano. Pick a starter piece or
 bring a MIDI file, learn it a section at a time, and get scored takes from your USB MIDI piano.
 
+## New in 3.2
+
+**Finding updates works again, and says so when it does not.**
+
+- **Check now** in Settings > About is on Android too, and shows the download, the install button, and the reason if a
+  check fails.
+- On Windows the app brings its own certificates, for PCs where the check failed without them. It no longer uses the
+  part of GitHub that limits how often it may be asked, tries again a minute after a failure instead of six hours
+  later, and shows an update as soon as it is ready.
+- On Android a failed download no longer silences the check for six hours, and the app also checks when you come back
+  to it.
+- **Install this version by hand once.** Copies you already have still contain the old check, so they may not find it.
+
+**More ways to make it yours.**
+
+- **Crop your pictures:** drag, zoom and turn your photo and banner, and change the crop later.
+- **Library backgrounds:** give each piece its own picture or a drawn pattern, view the library as cards, covers or a
+  list, and choose what each piece shows. A cover can also sit behind the falling notes.
+- **Profile:** photo shape and ring, banner patterns, a pinned piece, and which figures show, in your order.
+- **Look:** eight themes and your own saved ones, heading style, corners, a picture behind the pages, the order of the
+  menu and of Today, and the screen the app opens on. Use the same look on every device, or a different one on each.
+- **Account:** see the devices that are signed in, sign one out, and change your password.
+
+Pictures sync between devices only with Pianalytics Server 1.1 or later; with an older one they stay on the device.
+
 ## New in 3.1
 
 **Your piano, always heard.** While Pianalytics is open, what you play on a connected piano sounds through the app on

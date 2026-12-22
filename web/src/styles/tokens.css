@@ -13,8 +13,10 @@
   --font-display: 'Cormorant Garamond', 'Garamond', 'Georgia', serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --radius: 14px;
-  --radius-small: 8px;
+  --display: 1;
+  --round: 1; /* the person's choice of corners */
+  --radius: calc(14px * var(--round));
+  --radius-small: calc(8px * var(--round));
   --row: 40px; /* controls */
   --pad: 24px; /* panels */
   --gap: 20px; /* between panels */
@@ -119,6 +121,17 @@
   }
 }
 
+[data-corners='sharp'] {
+  --round: 0.2;
+}
+[data-corners='round'] {
+  --round: 1.6;
+}
+[data-headings='sans'] {
+  --font-display: var(--font-body);
+  --display: 0.8; /* Inter is much larger than Cormorant at the same size */
+}
+
 [data-density='compact'] {
   --row: 34px;
   --pad: 16px;
@@ -137,4 +150,8 @@
   --t-xl: calc(22px * var(--text-scale) * var(--fit));
   --t-2xl: calc(30px * var(--text-scale) * var(--fit));
   --t-3xl: calc(40px * var(--text-scale) * var(--fit));
+  /* the same steps for headings, whose typeface may be larger or smaller for its size */
+  --d-xl: calc(var(--t-xl) * var(--display));
+  --d-2xl: calc(var(--t-2xl) * var(--display));
+  --d-3xl: calc(var(--t-3xl) * var(--display));
 }

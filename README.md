@@ -66,7 +66,7 @@ The apps are on the [Releases page](https://github.com/AaronMathew026/Pianalytic
 | **File** | `Pianalytics-<version>-windows-x64-setup.exe` (or the portable zip) | `Pianalytics-<version>-android.apk` |
 | **Install** | Run it. It installs for your user (no administrator rights) and adds a Start menu entry. | Open it on the device and allow installs from that app when Android asks. |
 | **First run** | The installer is not code-signed, so SmartScreen asks first: **More info**, then **Run anyway**. | Works offline. The only network use is the update check. |
-| **Updates** | Automatic: a new version downloads in the background and installs when you close the app (or **Restart to update**). | The app downloads a new version when it opens and asks you to install it. |
+| **Updates** | Automatic: a new version downloads in the background and installs when you close the app (or **Restart to update**). **Check now** is in Settings, About. | The app downloads a new version when it opens and asks you to install it. **Check now** is in Settings, About. |
 | **Piano** | USB MIDI | USB MIDI through an OTG cable |
 | **Full AI course** | Yes, if Claude Code is installed | No (Claude Code cannot run on a phone): courses use the quick guide |
 | **Your data** | `%LOCALAPPDATA%\Pianalytics` | Kept inside the app |
@@ -164,8 +164,14 @@ key. It is hidden, with the reason, when a file was played too freely to be writ
 **Progress** shows your practice days, your accuracy, the bars that go wrong most often, achievements, and what
 to do next. The Today page can put together a session: reviews first, then new bars.
 
-**Settings** covers the theme, background, accent and text size, the colours of the two hands, how the falling
-notes look, the daily goal, and how your piano is read:
+**Make it yours.** Give any piece its own cover, from a picture you crop yourself or a drawn pattern, and show the
+Library as cards, covers or a list. Crop and turn your photo and banner, choose the shape and ring of your photo,
+pin the piece you are learning, and pick which figures your profile shows. Start from one of eight themes or save
+your own, put a picture behind the pages or a piece's cover behind its falling notes, and choose what is in the
+menu and on the Today page, in which order.
+
+**Settings** covers all of that, the colours of the two hands, how the falling notes look, the daily goal, and how
+your piano is read:
 
 - **Note detection:** filters out key bounce and ghost touches, ends notes that hang, reads the sustain
   pedal, and connects again when the piano is switched back on.

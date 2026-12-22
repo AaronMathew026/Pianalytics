@@ -318,11 +318,12 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         return {"version": __version__, "update": await run_in_threadpool(_update_status)}
 
     @app.post("/api/app/update/check")
-    async def check_update():
+    async def check_update(download: bool = False):
+        """Starts a check; its outcome shows in ``GET /api/app``. ``download``: fetch it even with automatic updates off."""
         u = app.state.updater
         if u is None:
             return {"update": _update_status()}
-        return {"update": await run_in_threadpool(u.check)}
+        return {"update": await run_in_threadpool(u.check_now, download)}
 
     @app.post("/api/app/update/install")
     async def install_update():

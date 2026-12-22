@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from .gamify import level_info, streak_from_days
 from .mastery import SectionState
+from .pictures import PERSONAL
 from .score import MidiParseError, Score, parse_midi
 from .settings import SECTIONS, Settings
 
@@ -192,6 +193,14 @@ CREATE TABLE IF NOT EXISTS person_images (
     sha256 TEXT NOT NULL,
     data BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pictures (
+    key TEXT PRIMARY KEY,
+    meta_json TEXT NOT NULL,
+    image BLOB,
+    source BLOB,
+    sha256 TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cloud (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
@@ -205,7 +214,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
 );
 """
 TABLES = ("pieces", "plans", "guides", "sections", "mastery", "reviews", "takes", "coach_streaks", "profile", "recaps", "lessons",
-          "settings", "activity", "person", "person_images", "cloud", "sync_state")
+          "settings", "activity", "person", "person_images", "pictures", "cloud", "sync_state")
 
 
 class PieceError(ValueError):
@@ -241,13 +250,15 @@ class Piece:
     tags: tuple[str, ...] = ()
     favourite: bool = False
     updated_at: int = 0  # ms: the last change to the title, composer, tags or star
+    cover: dict | None = None  # its own cover: PictureMeta, with "v", a version for the address of its picture (if it has one)
 
     def to_dict(self) -> dict:
         return self.__dict__ | {"tags": list(self.tags)}
 
 
 _PIECE_COLS = ("id, sha256, title, source_file, bars, notes, duration_s, key, bpm, imported_at, last_played_at, composer, tags_json,"
-               " favourite, updated_at")
+               " favourite, updated_at, (SELECT json_object('meta', json(c.meta_json), 'v', CASE WHEN c.image IS NOT NULL THEN substr(c.sha256, 1, 12) END)"
+               " FROM pictures c WHERE c.key = pieces.id) AS cover")
 # columns added since version 1, for databases that have the tables without them
 _ADDED = (("pieces", "composer", "TEXT NOT NULL DEFAULT ''"), ("pieces", "tags_json", "TEXT NOT NULL DEFAULT '[]'"),
           ("pieces", "favourite", "INTEGER NOT NULL DEFAULT 0"), ("pieces", "updated_at", "INTEGER NOT NULL DEFAULT 0"),
@@ -257,6 +268,9 @@ _ADDED = (("pieces", "composer", "TEXT NOT NULL DEFAULT ''"), ("pieces", "tags_j
 def _piece(row: sqlite3.Row) -> Piece:
     d = dict(row)
     d["tags"], d["favourite"] = tuple(json.loads(d.pop("tags_json"))), bool(d["favourite"])
+    if d["cover"]:
+        cover = json.loads(d["cover"])
+        d["cover"] = cover["meta"] | {"v": cover["v"]}
     return Piece(**d)
 
 
@@ -399,6 +413,7 @@ class Store:
     def delete_piece(self, piece_id: str) -> bool:
         with closing(self._connect()) as db, db:
             n = db.execute("DELETE FROM pieces WHERE id = ?", (piece_id,)).rowcount
+            db.execute("DELETE FROM pictures WHERE key = ?", (piece_id,))
         with self._score_lock:
             self._scores.pop(piece_id, None)
         return n > 0
@@ -659,8 +674,10 @@ class Store:
         with closing(self._connect()) as db:
             r = db.execute("SELECT * FROM person WHERE id = 1").fetchone()
             images = {k: sha for k, sha in db.execute("SELECT kind, sha256 FROM person_images")}
+            own = {r[0]: {"meta": json.loads(r[1]), "v": r[2][:12], "source": bool(r[3])} for r in db.execute(
+                f"SELECT key, meta_json, sha256, source IS NOT NULL FROM pictures WHERE key IN ({','.join('?' * len(PERSONAL))})", PERSONAL)}
         return {"name": r["name"], "bio": r["bio"], "visible": bool(r["visible"]), "custom": json.loads(r["custom_json"]),
-                "updated_at": r["updated_at"], "avatar": images.get("avatar"), "banner": images.get("banner")}
+                "updated_at": r["updated_at"], "avatar": images.get("avatar"), "banner": images.get("banner"), "pictures": own}
 
     def update_person(self, fields: dict, updated_at: int | None = None) -> dict:
         cols = {k: v for k, v in fields.items() if k in ("name", "bio", "visible")}
@@ -683,6 +700,31 @@ class Store:
             else:
                 db.execute("INSERT OR REPLACE INTO person_images (kind, type, sha256, data) VALUES (?,?,?,?)",
                            (kind, type_, hashlib.sha256(data).hexdigest(), sqlite3.Binary(data)))
+
+    # pictures: covers, the page background, and the originals of the photo and banner (see pictures.py) -------------
+    def pictures(self) -> list[dict]:
+        """Every picture without its bytes."""
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT key, meta_json, sha256, updated_at FROM pictures").fetchall()
+        return [{"key": r[0], "meta": json.loads(r[1]), "sha256": r[2], "updated_at": r[3]} for r in rows]
+
+    def picture(self, key: str) -> dict | None:
+        with closing(self._connect()) as db:
+            r = db.execute("SELECT * FROM pictures WHERE key = ?", (key,)).fetchone()
+        if r is None:
+            return None
+        d = dict(r)
+        return d | {"meta": json.loads(d.pop("meta_json"))}
+
+    def set_picture(self, key: str, meta: dict, image: bytes | None, source: bytes | None, updated_at: int | None = None) -> None:
+        sha = hashlib.sha256((image or b"") + b"|" + (source or b"")).hexdigest()
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO pictures (key, meta_json, image, source, sha256, updated_at) VALUES (?,?,?,?,?,?)",
+                       (key, json.dumps(meta), image, source, sha, now_ms() if updated_at is None else updated_at))
+
+    def delete_picture(self, key: str) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM pictures WHERE key = ?", (key,))
 
     # cloud: the account this device is signed in to -------------------------------------------------------------
     def cloud(self) -> dict:

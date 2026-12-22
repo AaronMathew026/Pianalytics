@@ -5,6 +5,7 @@
 // per-colour batches in preallocated typed arrays and the static layers (lanes, keyboard, hit-line glow)
 // pre-rendered once, drawing a frame costs well under 1 ms, so WebGL would add context-loss handling and
 // shader code for no measurable gain.
+import { drawCropped, fit, type Crop } from '../crop';
 import { noteName, solfegeName } from '../format';
 import { TOUCH } from '../platform';
 import { keyboardLayout, lowerBound, pitchRange, visibleRange, type KeyboardLayout, type TimelineNote } from './layout';
@@ -53,6 +54,13 @@ const mix = (hex: string, k: number) => '#' + [1, 3, 5].map((i) => Math.round(pa
 export function applyStageLook(l: StageLook) {
   Object.assign(COLORS, { R: l.right, Rb: mix(l.right, 0.82), L: l.left, Lb: mix(l.left, 0.82), brass: l.accent });
   Object.assign(look, { names: l.names, keyNames: l.key_names, radius: { rounded: 3, square: 0, pill: 99 }[l.shape], lookahead: l.lookahead, beatLines: l.beat_lines, motion: l.motion });
+  lookVersion++;
+  lookListeners.forEach((f) => f());
+}
+let backdrop: { picture: ImageBitmap; crop: Crop; dim: number } | null = null;
+/** A picture behind the falling notes, on every stage until it is taken away (see backdrop.ts). */
+export function setBackdrop(b: typeof backdrop) {
+  backdrop = b;
   lookVersion++;
   lookListeners.forEach((f) => f());
 }
@@ -328,10 +336,23 @@ export class Stage {
     const [bg, b] = this.layer();
     b.fillStyle = COLORS.ink;
     b.fillRect(0, 0, w, h);
+    if (backdrop) {
+      b.save();
+      b.beginPath();
+      b.rect(0, 0, w, hitY);
+      b.clip();
+      drawCropped(b, backdrop.picture, { width: w, height: hitY }, fit(backdrop.crop, backdrop.picture, { width: w, height: hitY }));
+      b.globalAlpha = backdrop.dim;
+      b.fillStyle = COLORS.ink;
+      b.fillRect(0, 0, w, hitY);
+      b.restore();
+    }
     for (let p = lo; p <= hi; p++) {
       if (p % 12 === 0) {
+        b.globalAlpha = backdrop ? 0.35 : 1; // the picture shows through
         b.fillStyle = COLORS.laneC;
         b.fillRect(x[p], 0, kw[p], hitY);
+        b.globalAlpha = 1;
         b.fillStyle = COLORS.octave;
         b.fillRect(Math.round(x[p]), 0, 1, hitY);
       }

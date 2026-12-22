@@ -81,11 +81,11 @@ class MainActivity : ComponentActivity() {
                 // every file; the app checks what it gets
                 val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
+                    type = if (params.acceptTypes.any { it.startsWith("image/") }) "image/*" else "*/*"
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
                 }
                 return try {
-                    pickFile.launch(Intent.createChooser(intent, "Choose MIDI files"))
+                    pickFile.launch(Intent.createChooser(intent, if (intent.type == "image/*") "Choose a picture" else "Choose MIDI files"))
                     true
                 } catch (_: ActivityNotFoundException) {
                     fileCallback = null
@@ -112,10 +112,10 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("https://$HOST/")
+        updater = Updater(this) // looks for a new version in onResume, which follows: also each time the app comes back
+        web.addJavascriptInterface(updater, "PianalyticsUpdates")
 
-        updater = Updater(this)
-        if (savedInstanceState == null) updater.checkSoon()
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("https://$HOST/")
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

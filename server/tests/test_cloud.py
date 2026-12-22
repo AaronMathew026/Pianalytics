@@ -23,6 +23,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"1" * 40
 class Server:
     def __init__(self):
         self.rows, self.midi, self.rev, self.images, self.down = {}, {}, 0, {}, False
+        self.collections = ("picture",)
         self.me = {"username": "clara", "display_name": "clara", "bio": "", "accent": "#d0a85c", "visible": False, "custom": {}, "updated_at": 0}
 
     async def __call__(self, method, url, headers, body):
@@ -43,7 +44,7 @@ class Server:
 
     def route(self, method, path, q, data):
         if path == "health":
-            return {"service": "pianalytics-server", "version": "1", "registration": True}
+            return {"service": "pianalytics-server", "version": "1", "registration": True, "collections": list(self.collections)}
         if path in ("auth/login", "auth/register"):
             return {"token": "tok", "profile": self.profile()}
         if path == "auth/logout":

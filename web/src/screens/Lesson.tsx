@@ -4,6 +4,7 @@
 // tempo on their own (a bar that went wrong, a step of today's session).
 import { ArrowRight, Check, ChevronLeft, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBackdrop } from '../backdrop';
 import { PianoSound } from '../PianoSound';
 import { api, type GuideSection, type LessonPrefs, type LessonState, type SectionProgress } from '../api';
 import { describePrefs } from '../course/PathPicker';
@@ -52,6 +53,7 @@ export function LessonScreen({ piece, section, step, drill }: { piece?: string; 
 function Lesson({ course, sectionId, startStep, drill }: { course: Course; sectionId: string; startStep?: string; drill?: Drill }) {
   const { entry, score, guide } = course;
   const piece = entry.piece;
+  useBackdrop(piece);
   const settings = useSettings()?.settings ?? course.settings.settings;
   const session = useSession();
   const gs = guide.sections.find((s) => s.id === sectionId)!;

@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .pictures import Art
+
 ROLES = ("planner", "generator", "coach", "recap")
 ROLE_PURPOSE = {
     "planner": "Step 1 of a course: section boundaries, teaching order, drill outlines, tempo ladder (plan.json).",
@@ -87,6 +89,45 @@ class StageSettings(_Strict):
     beat_lines: bool = True
 
 
+class SavedTheme(_Strict):
+    """A look kept under a name: colours, headings and corners."""
+    name: str = Field(min_length=1, max_length=40)
+    theme: Literal["dark", "light", "system"]
+    surface: Literal["graphite", "warm", "ink", "midnight"]
+    accent: str = Field(pattern=COLOUR)
+    right: str = Field(pattern=COLOUR)
+    left: str = Field(pattern=COLOUR)
+    headings: Literal["serif", "sans"]
+    corners: Literal["sharp", "soft", "round"]
+
+
+MenuItem = Literal["library", "skills", "progress", "community"]
+
+
+class LookSettings(_Strict):
+    """More of the look (a section of its own, so that 3.1 devices keep syncing ``appearance`` and ``stage``)."""
+    headings: Literal["serif", "sans"] = "serif"
+    corners: Literal["sharp", "soft", "round"] = "soft"
+    menu: list[MenuItem] = Field(["library", "skills", "progress", "community"], max_length=4, description="After Today, in order.")
+    page_dim: float = Field(0.8, ge=0.6, le=0.95, description="How far a page background picture is faded.")
+    page_blur: int = Field(0, ge=0, le=24)
+    backdrop: Literal["plain", "cover"] = Field("plain", description="Behind the falling notes: nothing, or the piece's cover picture.")
+    backdrop_dim: float = Field(0.75, ge=0.4, le=0.95)
+    themes: list[SavedTheme] = Field([], max_length=12)
+
+
+class LibrarySettings(_Strict):
+    layout: Literal["cards", "covers", "list"] = "cards"
+    art: Art = Field("notes", description="The cover of a piece that has none of its own.")
+    art_colour: str | None = Field(None, pattern=COLOUR)
+    show: list[Literal["details", "progress", "tags", "buttons"]] = Field(["details", "progress", "tags", "buttons"], max_length=4)
+
+
+class DeviceSettings(_Strict):
+    same_look: bool = Field(True, description="This device's look is shared with the account's other devices.")
+    start: Literal["home", "library", "skills"] = "home"
+
+
 class PracticeSettings(_Strict):
     goal: Literal["minutes", "xp"] = "minutes"
     goal_amount: int = Field(15, ge=1, le=1000)
@@ -112,7 +153,10 @@ class Settings(_Strict):
     updates: UpdateSettings = UpdateSettings()
     appearance: AppearanceSettings = AppearanceSettings()
     stage: StageSettings = StageSettings()
+    look: LookSettings = LookSettings()
+    library: LibrarySettings = LibrarySettings()
     practice: PracticeSettings = PracticeSettings()
+    device: DeviceSettings = DeviceSettings()
     theme: Literal["dark", "light", "system"] = "dark"
     strictness: StrictnessPreset = "standard"
 
@@ -121,4 +165,11 @@ class Settings(_Strict):
 
 
 SECTIONS = tuple(Settings.model_fields)
-DEVICE_SECTIONS = ("midi", "updates", "routing")  # belong to one computer: never synced
+DEVICE_SECTIONS = ("midi", "updates", "routing", "device")  # belong to one computer: never synced
+LOOK_SECTIONS = ("theme", "appearance", "stage", "look", "library")  # synced unless this device keeps its own look
+
+
+def known_fields(section: str, value: dict) -> dict:
+    """What this version understands of a section written by a later one."""
+    fields = getattr(Settings.model_fields[section].annotation, "model_fields", None)
+    return {k: v for k, v in value.items() if k in fields} if fields else value

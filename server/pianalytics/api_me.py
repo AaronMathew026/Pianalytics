@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .achievements import achievements
 from .gamify import DRILL_XP, xp_for_drill
 from .midigen import GenNote, build_midi
+from .pictures import MAX_PICTURE, MAX_SOURCE, PERSONAL, PictureMeta, decode, image_type
 from .starters import BY_ID, STARTERS, starter_midi
 from .store import Store, now_ms
 from .teaching import Teacher
@@ -66,6 +67,12 @@ class PiecePatch(_In):
     favourite: bool | None = None
 
 
+class PictureIn(_In):
+    meta: PictureMeta
+    image: str | None = None  # base64
+    source: str | None = None
+
+
 class PlayedNote(_In):
     pitch: int = Field(ge=0, le=127)
     start: float = Field(ge=0, le=7200)
@@ -76,17 +83,6 @@ class PlayedNote(_In):
 class Recording(_In):
     title: str = Field(min_length=1, max_length=200)
     notes: list[PlayedNote] = Field(min_length=1, max_length=50_000)
-
-
-def image_type(data: bytes) -> str | None:
-    """The type from the bytes themselves: what the browser says is not trusted."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
 
 
 def goal_today(store: Store, today: date) -> dict:
@@ -131,7 +127,46 @@ def register_me(app: FastAPI, store: Store, teacher: Teacher, today: Callable[[]
     @app.delete("/api/profile/{kind}")
     async def delete_image(kind: Literal["avatar", "banner"]):
         await run_in_threadpool(store.set_image, kind, None, None)
+        await run_in_threadpool(store.delete_picture, kind)
         return await run_in_threadpool(store.person)
+
+    # -- pictures: covers, the page background, and the originals of the photo and banner -------------------------------
+    def known(key: str) -> str:
+        if key not in PERSONAL and store.piece(key) is None:
+            raise HTTPException(404, "no such piece")
+        return key
+
+    @app.get("/api/pictures/{key}")
+    async def get_picture(key: str, part: Literal["image", "source"] = "image"):
+        p = await run_in_threadpool(store.picture, key)
+        if p is None or not p[part]:
+            raise HTTPException(404, "no picture")
+        return Response(p[part], media_type=image_type(p[part]), headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+    @app.put("/api/pictures/{key}")
+    async def put_picture(key: str, f: PictureIn):
+        """What is left out of a picture stays as it was: a new crop needs no new original, a new dimming neither."""
+        def save():
+            known(key)
+            old = store.picture(key) or {"image": None, "source": None}
+            try:
+                image, source = decode(f.image, MAX_PICTURE), decode(f.source, MAX_SOURCE)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            if f.meta.kind == "picture":
+                image, source = image or old["image"], source or old["source"]
+                if not (source if key in ("avatar", "banner") else image):
+                    raise HTTPException(422, "no picture was sent")
+            else:
+                image = source = None
+            store.set_picture(key, f.meta.model_dump(), image, source)
+            piece = store.piece(key)
+            return {"cover": piece.cover if piece else None}
+        return await run_in_threadpool(save)
+
+    @app.delete("/api/pictures/{key}", status_code=204)
+    async def delete_picture(key: str):
+        await run_in_threadpool(store.delete_picture, key)
 
     # -- practice away from a piece -----------------------------------------------------------------------------------
     @app.post("/api/activity", status_code=201)

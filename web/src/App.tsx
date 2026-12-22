@@ -1,15 +1,17 @@
 import { ChartNoAxesColumn, House, LibraryBig, Piano, Settings as Gear, UsersRound, type LucideIcon } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, type CSSProperties } from 'react';
 import { startLive } from './audio/live';
 import { useCloud, useCloudSync } from './cloud';
 import { AddFilesHost } from './course/AddFiles';
 import { ErrorBoundary } from './ErrorBoundary';
 import { plural } from './format';
 import { PianoSound } from './PianoSound';
-import { imageUrl, refreshProfile, useProfile } from './me';
-import { loadSettings } from './prefs';
-import { placeScroll, useRoute, type Route } from './router';
+import { refreshProfile, useImage, useProfile } from './me';
+import { usePicture } from './pictures';
+import { loadSettings, settingsLoaded, useSettings } from './prefs';
+import { placeScroll, replaceRoute, useRoute, type Route } from './router';
 import { useSession } from './session';
+import type { MenuItem } from './api';
 import { HomeScreen } from './screens/Home';
 import { LessonScreen } from './screens/Lesson';
 import { LibraryScreen } from './screens/Library';
@@ -36,11 +38,12 @@ const TITLE: Record<Route['screen'], string> = {
   profile: 'Profile',
   settings: 'Settings',
 };
-const NAV: { id: Route['screen']; href: string; icon: LucideIcon; also?: Route['screen'][] }[] = [
-  { id: 'home', href: '#/', icon: House },
+const HOME = { id: 'home' as const, href: '#/', icon: House };
+const NAV: { id: MenuItem; href: string; icon: LucideIcon; also?: Route['screen'][] }[] = [
   { id: 'library', href: '#/library', icon: LibraryBig, also: ['piece'] },
   { id: 'skills', href: '#/skills', icon: Piano },
   { id: 'progress', href: '#/progress', icon: ChartNoAxesColumn },
+  { id: 'community', href: '#/community', icon: UsersRound },
 ];
 
 /** Lessons, the player and the practice tools take the whole window. */
@@ -61,6 +64,16 @@ export function App() {
     return () => window.clearTimeout(t);
   }, []);
 
+  // the screen the person wants to start with, unless a link asked for another
+  useEffect(() => {
+    if (!['', '#', '#/'].includes(window.location.hash)) return;
+    void settingsLoaded().then((s) => {
+      if (s.device.start === 'home' || !['', '#', '#/'].includes(window.location.hash)) return;
+      replaceRoute(`#/${s.device.start}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  }, []);
+
   const first = useRef(true);
   const place = `${route.screen}:${'piece' in route ? route.piece : ''}:${'tool' in route ? route.tool : ''}`;
   useEffect(() => {
@@ -74,12 +87,23 @@ export function App() {
     }
   }, [place, route.screen]);
 
-  const nav = cloud?.signed_in ? [...NAV, { id: 'community' as const, href: '#/community', icon: UsersRound }] : NAV;
+  const settings = useSettings()?.settings;
+  const menu = settings?.look.menu ?? NAV.map((n) => n.id);
+  const chosen = menu.flatMap((id) => NAV.filter((n) => n.id === id && (id !== 'community' || cloud?.signed_in)));
+  const nav = [HOME, ...chosen];
+  const photo = useImage(profile, 'avatar');
+  const page = profile?.person.pictures?.background;
+  const paper = usePicture(page ? `/api/pictures/background?v=${page.v}` : null);
   const current = (n: { id: string; also?: string[] }) => (route.screen === n.id || n.also?.includes(route.screen) ? ('page' as const) : undefined);
   const full = immersive(route);
   const name = profile?.person.name || 'Your profile';
   return (
-    <div className={`shell${full ? ' immersive' : ''}`}>
+    <div className={`shell${full ? ' immersive' : ''}${paper && !full ? ' papered' : ''}`}>
+      {paper && !full && settings && (
+        <div className="wallpaper" aria-hidden="true" style={{ '--dim': settings.look.page_dim } as CSSProperties}>
+          <img src={paper} alt="" style={settings.look.page_blur ? { filter: `blur(${settings.look.page_blur}px)`, inset: -settings.look.page_blur * 2 } : undefined} />
+        </div>
+      )}
       {!full && (
         <aside className="sidebar">
           <a className="brand" href="#/">
@@ -102,7 +126,7 @@ export function App() {
             </a>
           </nav>
           <a className="person" href="#/profile" aria-current={current({ id: 'profile' })}>
-            <Avatar name={profile?.person.name ?? ''} image={imageUrl(profile, 'avatar')} />
+            <Avatar name={profile?.person.name ?? ''} image={photo} look={profile?.person.custom} />
             <span className="grow">
               <span className="truncate" style={{ display: 'block' }}>
                 {name}
@@ -153,14 +177,14 @@ export function App() {
       </main>
       {!full && (
         <nav className="tabbar" aria-label="Main">
-          {NAV.map((n) => (
+          {nav.filter((n) => n.id !== 'community').map((n) => (
             <a key={n.id} href={n.href} aria-current={current(n)}>
               <n.icon aria-hidden="true" />
               {TITLE[n.id]}
             </a>
           ))}
           <a href="#/profile" aria-current={['profile', 'settings', 'community'].includes(route.screen) ? 'page' : undefined}>
-            <Avatar name={profile?.person.name ?? ''} image={imageUrl(profile, 'avatar')} size={22} />
+            <Avatar name={profile?.person.name ?? ''} image={photo} look={profile?.person.custom} size={22} />
             You
           </a>
         </nav>

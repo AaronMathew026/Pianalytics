@@ -13,94 +13,174 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import android.webkit.JavascriptInterface
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLException
 import kotlin.concurrent.thread
 
 /**
- * Keeps the app up to date from GitHub releases. When the app opens (at most every few hours) it asks GitHub
- * for the latest release; if it is newer it downloads `Pianalytics-<version>-android.apk`, checks it against
- * the release's SHA256SUMS.txt when the file is listed there, and checks that it is this app, a later version,
- * signed with the same key as the installed copy. Then it offers to install it. Android always shows its own
- * confirmation before installing an app from outside a store, and asks once to allow Pianalytics to install
- * updates ("Install unknown apps"). Your pieces and progress are kept: the update installs over this copy.
+ * Keeps the app up to date from GitHub releases. When the app is opened or comes back into view (at most every few
+ * hours), or when the person asks in Settings, it reads the latest release's SHA256SUMS.txt, which lists every file of
+ * the release. (Its address is an ordinary web address: GitHub's API allows only 60 requests an hour for everyone
+ * behind one internet address, which on a mobile network is a crowd.) If a newer `Pianalytics-<version>-android.apk` is listed, it is
+ * downloaded, checked against its checksum, and checked to be this app, a later version, signed with the same key as
+ * the installed copy. Then it is offered. Android always shows its own confirmation before installing an app from
+ * outside a store, and asks once to allow Pianalytics to install updates ("Install unknown apps"). Your pieces and
+ * progress are kept: the update installs over this copy.
  *
- * Only the release's tag, asset names and download URLs are read; the requests carry no identifiers.
+ * The page sees it all as `window.PianalyticsUpdates` (see web/src/updates.ts): [status], [check] and [install].
+ * The requests carry no identifiers.
  */
 class Updater(private val activity: Activity) {
     private val prefs = activity.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private var waitingForPermission: File? = null
-    private var offered = false
+    private var offered: String? = null
+    private val running = AtomicBoolean(false)
 
-    @Volatile
-    private var running = false
+    // what the page is told; written by the worker, read by the page's thread
+    @Volatile private var state = "idle"
+    @Volatile private var latest: String? = null
+    @Volatile private var error: String? = null
+    @Volatile private var progress: Double? = null
 
-    /** On start: check in the background if the last check was long enough ago, or offer an update already here. */
+    /** The app is in view: look for a new version if it is time to, or offer the one already here. */
     fun checkSoon() {
-        if (BuildConfig.DEBUG || running) return
-        if (System.currentTimeMillis() - prefs.getLong(KEY_CHECKED, 0) < CHECK_EVERY_MS) {
-            readyApk()?.let { offer(it.first, it.second) }
-            return
+        if (BuildConfig.DEBUG) return
+        val ready = readyApk()
+        if (ready != null) {
+            latest = ready.first
+            state = "ready"
+            offer(ready.first, ready.second)
         }
-        running = true
+        if (UpdateRules.due(System.currentTimeMillis(), prefs.getLong(KEY_CHECKED, 0), prefs.getLong(KEY_TRIED, 0))) start(offer = true)
+    }
+
+    // -- for the page (called on its own thread) --------------------------------------------------------------
+    @JavascriptInterface
+    fun status(): String = JSONObject().apply {
+        put("state", state)
+        put("current", BuildConfig.VERSION_NAME)
+        put("latest", latest ?: JSONObject.NULL)
+        put("error", error ?: JSONObject.NULL)
+        put("progress", progress ?: JSONObject.NULL)
+        put("can_install", true)
+        put("auto", true)
+        val at = prefs.getLong(KEY_CHECKED, 0)
+        put("checked_at", if (at > 0) at / 1000 else JSONObject.NULL)
+        put("release_page", RELEASES_PAGE)
+    }.toString()
+
+    @JavascriptInterface
+    fun check() = start(offer = false)
+
+    @JavascriptInterface
+    fun install() {
+        activity.runOnUiThread { readyApk()?.let { install(it.second) } ?: start(offer = false) }
+    }
+
+    private fun start(offer: Boolean) {
+        if (!running.compareAndSet(false, true)) return
+        error = null
+        if (state != "ready") state = "checking"
+        prefs.edit().putLong(KEY_TRIED, System.currentTimeMillis()).apply()
         thread(name = "pianalytics-updater", isDaemon = true) {
             try {
-                val found = check()
-                if (found != null) activity.runOnUiThread { offer(found.first, found.second) }
+                val found = look()
+                // only now: a check or a download that failed is tried again soon
+                prefs.edit().putLong(KEY_CHECKED, System.currentTimeMillis()).apply()
+                state = if (found == null) "up_to_date" else "ready"
+                if (offer && found != null) activity.runOnUiThread { offer(found.first, found.second) }
             } catch (e: Exception) {
                 Log.w(TAG, "update check failed: $e")
+                error = when (e) {
+                    is UpdateProblem -> e.message
+                    is SSLException -> "a secure connection to GitHub could not be made"
+                    is IOException -> "GitHub could not be reached. Is this device online?"
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+                state = if (readyApk() != null) "ready" else "error"
             } finally {
-                running = false
+                progress = null
+                running.set(false)
             }
         }
     }
 
     /** Back from "Install unknown apps": install if it was allowed. */
     fun onResume() {
-        val apk = waitingForPermission ?: return
-        if (canInstall()) {
+        val apk = waitingForPermission
+        if (apk != null) {
             waitingForPermission = null
-            install(apk)
+            if (canInstall()) return install(apk)
         }
+        checkSoon()
     }
 
     // -- checking and downloading (worker thread) -----------------------------------------------------------
-    private fun check(): Pair<String, File>? {
-        val release = JSONObject(String(get(LATEST_URL, "application/vnd.github+json"), Charsets.UTF_8))
-        val version = release.optString("tag_name").removePrefix("v")
-        prefs.edit().putLong(KEY_CHECKED, System.currentTimeMillis()).apply()
-        if (!UpdateRules.isNewer(version, BuildConfig.VERSION_NAME)) return null
-        val assets = release.optJSONArray("assets") ?: return null
-        val urls = (0 until assets.length()).associate { i ->
-            assets.getJSONObject(i).let { it.optString("name") to it.optString("browser_download_url") }
+    private class UpdateProblem(message: String) : Exception(message)
+
+    /** The newer version and its verified APK; null if this is the latest. */
+    private fun look(): Pair<String, File>? {
+        val sums = UpdateRules.sums(String(get(SUMS_URL), Charsets.UTF_8))
+        if (sums.isEmpty()) throw UpdateProblem("the latest release has no list of files yet")
+        val version = UpdateRules.latestApk(sums) ?: return null // not there yet
+        latest = version
+        if (!UpdateRules.isNewer(version, BuildConfig.VERSION_NAME)) {
+            File(activity.cacheDir, "updates").listFiles()?.forEach { it.delete() }
+            return null
         }
         val name = UpdateRules.apkName(version)
-        val url = urls[name] ?: return null // not published yet (the APK is signed and added after the release)
-        val expected = urls["SHA256SUMS.txt"]?.let { UpdateRules.sums(String(get(it), Charsets.UTF_8))[name] }
-
+        val expected = sums.getValue(name)
         val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.filter { it.name != name }?.forEach { it.delete() }
         val target = File(dir, name)
-        if (!(target.exists() && sha256(target).let { expected == null || it == expected })) {
+        if (!target.exists() || sha256(target) != expected) {
+            if (state != "ready") state = "downloading"
             val part = File(dir, "$name.part")
-            download(url, part)
-            if (expected != null && sha256(part) != expected) {
+            download("https://github.com/$REPO/releases/download/v$version/$name", part)
+            if (sha256(part) != expected) {
                 part.delete()
-                Log.w(TAG, "the downloaded APK does not match SHA256SUMS.txt")
-                return null
+                throw UpdateProblem("the download does not match its checksum")
             }
-            part.renameTo(target)
+            target.delete()
+            if (!part.renameTo(target)) throw UpdateProblem("the update could not be stored. Is there enough space?")
         }
         if (!isOurUpdate(target)) {
             target.delete()
-            return null
+            throw UpdateProblem("version $version is signed with another key, so Android cannot install it over this copy")
         }
         prefs.edit().putString(KEY_READY, target.path).putString(KEY_READY_VERSION, version).apply()
         return version to target
+    }
+
+    private fun download(url: String, dest: File) {
+        val c = connect(url)
+        try {
+            if (c.responseCode != 200) throw UpdateProblem("GitHub answered with an error (${c.responseCode})")
+            val size = c.contentLengthLong
+            c.inputStream.use { input ->
+                dest.outputStream().use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    var got = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        got += n
+                        if (size > 0) progress = got.toDouble() / size
+                    }
+                }
+            }
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun readyApk(): Pair<String, File>? {
@@ -129,8 +209,8 @@ class Updater(private val activity: Activity) {
 
     // -- installing (main thread, then a worker for the bytes) ----------------------------------------------
     private fun offer(version: String, apk: File) {
-        if (offered || activity.isFinishing || activity.isDestroyed) return
-        offered = true
+        if (offered == version || activity.isFinishing || activity.isDestroyed) return
+        offered = version // once for each version while the app is open; Settings and the notice in the page stay
         AlertDialog.Builder(activity)
             .setTitle("Update ready")
             .setMessage("Pianalytics $version is downloaded. Install it now? Your pieces and progress are kept.")
@@ -197,37 +277,31 @@ class Updater(private val activity: Activity) {
 
     companion object {
         private const val TAG = "PianalyticsUpdate"
-        const val LATEST_URL = "https://api.github.com/repos/AaronMathew026/Pianalytics/releases/latest"
+        private const val REPO = "AaronMathew026/Pianalytics"
+        private const val RELEASES_PAGE = "https://github.com/$REPO/releases/latest"
+        private const val SUMS_URL = "$RELEASES_PAGE/download/SHA256SUMS.txt"
         const val ACTION_INSTALL_STATUS = "io.github.aaronmathew026.pianalytics.INSTALL_STATUS"
-        private const val CHECK_EVERY_MS = 6L * 3600 * 1000
-        private const val KEY_CHECKED = "checked_at"
+        // a new name: 3.1 and earlier noted a check as done even when its download had failed
+        private const val KEY_CHECKED = "done_at"
+        private const val KEY_TRIED = "tried_at"
         private const val KEY_READY = "ready_apk"
         private const val KEY_READY_VERSION = "ready_version"
 
-        private fun connect(url: String, accept: String?): HttpURLConnection =
+        private fun connect(url: String): HttpURLConnection =
             (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Pianalytics-updater")
-                accept?.let { setRequestProperty("Accept", it) }
+                setRequestProperty("Cache-Control", "no-cache")
+                useCaches = false
             }
 
-        private fun get(url: String, accept: String? = null): ByteArray {
-            val c = connect(url, accept)
+        private fun get(url: String): ByteArray {
+            val c = connect(url)
             try {
-                if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode} for $url")
+                if (c.responseCode != 200) throw UpdateProblem("GitHub answered with an error (${c.responseCode})")
                 return c.inputStream.use { it.readBytes() }
-            } finally {
-                c.disconnect()
-            }
-        }
-
-        private fun download(url: String, dest: File) {
-            val c = connect(url, null)
-            try {
-                if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode} downloading the update")
-                c.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
             } finally {
                 c.disconnect()
             }

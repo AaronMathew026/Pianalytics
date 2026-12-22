@@ -1,8 +1,9 @@
-import { Check, ChevronLeft, FileQuestion, WifiOff, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronUp, FileQuestion, WifiOff, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { NOT_ANSWERING, type SectionProgress } from './api';
+import { NOT_ANSWERING, type ProfileLook, type SectionProgress } from './api';
 import { STATUS_LABEL } from './format';
+import { contrast } from './prefs';
 import { dialogs, goBack, previousRoute, type Route } from './router';
 
 // -- data loading -------------------------------------------------------------------------------------------
@@ -189,6 +190,36 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
+/** Things that can be shown or not, and put in order. */
+export function Order<T extends string>({ label, items, value, onChange }: { label: string; items: [T, string][]; value: T[]; onChange: (v: T[]) => void }) {
+  const names = new Map(items);
+  const shown = value.filter((v) => names.has(v));
+  const rows = [...shown, ...items.map(([v]) => v).filter((v) => !shown.includes(v))];
+  const move = (i: number, by: number) => {
+    const next = [...shown];
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    onChange(next);
+  };
+  return (
+    <ul className="order" aria-label={label}>
+      {rows.map((v, i) => {
+        const on = i < shown.length, name = names.get(v)!;
+        return (
+          <li key={v}>
+            <Switch checked={on} onChange={(x) => onChange(x ? [...shown, v] : shown.filter((s) => s !== v))} label={<span className="grow">{name}</span>} />
+            <button type="button" className="btn ghost small icon" aria-label={`${name}: move up`} disabled={!on || i === 0} onClick={() => move(i, -1)}>
+              <ChevronUp />
+            </button>
+            <button type="button" className="btn ghost small icon" aria-label={`${name}: move down`} disabled={!on || i >= shown.length - 1} onClick={() => move(i, 1)}>
+              <ChevronDown />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** How full a key is at a tempo rung: a section just begun at 50% is not half done. */
 const rungFill = (rung: number) => 12 + ((Math.max(50, rung) - 50) / 50) * 70;
 /** A piece's progress as piano keys: one white key per section, as wide as its bars, coloured by status. */
@@ -222,10 +253,13 @@ export function StepMark({ done, n }: { done: boolean; n: ReactNode }) {
   return <span className="step-mark">{done ? <Check aria-label="done" /> : n}</span>;
 }
 
-export function Avatar({ name, image, size }: { name: string; image?: string | null; size?: number }) {
+/** ``look``: the shape, ring and mark the person chose (their own avatar only). */
+export function Avatar({ name, image, size, look = {} }: { name: string; image?: string | null; size?: number; look?: ProfileLook }) {
+  const ring = look.ring && look.ring !== 'none' ? { '--ring': look.ring_colour ?? 'var(--accent)' } : {};
+  const mark = !image && look.mark_colour ? { background: look.mark_colour, color: contrast(look.mark_colour, '#141517') >= 4.5 ? '#141517' : '#ffffff' } : {};
   return (
-    <span className="avatar" style={size ? { width: size, height: size } : undefined} aria-hidden="true">
-      {image ? <img src={image} alt="" /> : (Array.from(name.trim())[0] ?? '♪').toUpperCase()}
+    <span className={`avatar ${look.shape ?? 'circle'} ring-${look.ring ?? 'none'}`} style={{ ...(size ? { width: size, height: size } : {}), ...ring, ...mark } as React.CSSProperties} aria-hidden="true">
+      {image ? <img src={image} alt="" /> : look.mark || (Array.from(name.trim())[0] ?? '♪').toUpperCase()}
     </span>
   );
 }

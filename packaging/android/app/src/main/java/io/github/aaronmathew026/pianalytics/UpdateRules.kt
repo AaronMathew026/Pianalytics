@@ -19,6 +19,21 @@ object UpdateRules {
         return false
     }
 
+    /** The newest version that SHA256SUMS.txt lists an APK for; null if there is none (yet: the APK is signed and
+     *  added a while after the release). */
+    fun latestApk(sums: Map<String, String>): String? = sums.keys
+        .mapNotNull { Regex("""Pianalytics-(\d+(?:\.\d+){1,3})-android\.apk""").matchEntire(it)?.groupValues?.get(1) }
+        .reduceOrNull { a, b -> if (isNewer(b, a)) b else a }
+
+    /** Is it time to look again? After a check that worked: every six hours. After one that did not: in two minutes.
+     *  A time in the future (the clock was changed) does not count. */
+    fun due(now: Long, lastDone: Long, lastTried: Long): Boolean {
+        fun since(t: Long) = if (t > now) Long.MAX_VALUE else now - t
+        return since(lastDone) >= CHECK_EVERY_MS && since(lastTried) >= RETRY_AFTER_MS
+    }
+    const val CHECK_EVERY_MS = 6L * 3600 * 1000
+    const val RETRY_AFTER_MS = 2L * 60 * 1000
+
     /** The release asset this app installs. */
     fun apkName(version: String) = "Pianalytics-$version-android.apk"
 

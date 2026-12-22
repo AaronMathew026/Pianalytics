@@ -130,7 +130,7 @@ export function applyAppearance(s: Settings) {
   const root = document.documentElement;
   const theme = s.theme === 'system' ? (systemDark?.matches ? 'dark' : 'light') : s.theme;
   const a = s.appearance;
-  Object.assign(root.dataset, { theme, surface: a.surface, density: a.density, motion: a.motion });
+  Object.assign(root.dataset, { theme, surface: a.surface, density: a.density, motion: a.motion, headings: s.look.headings, corners: s.look.corners });
   const accent = readable(a.accent, ...SURFACES[theme][a.surface]);
   const onStage = readable(a.accent, '#17191e'); // the stage is dark in every theme
   const vars: Record<string, string> = {

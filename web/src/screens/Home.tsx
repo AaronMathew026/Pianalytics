@@ -6,6 +6,8 @@ import { useDataChanged } from '../fresh';
 import { PlaySocket, type Source } from '../learn/input';
 import { nextOf } from '../learn/course';
 import { barsWord, DEFAULT_PREFS } from '../learn/steps';
+import { coverAddress } from '../covers';
+import { usePicture } from '../pictures';
 import { IN_APP, TOUCH } from '../platform';
 import { updateSettings, useSettings } from '../prefs';
 import { PianoRoll } from '../roll';
@@ -36,14 +38,11 @@ export function HomeScreen() {
       <div className={(plan || recent) && (goal || week || reviews) ? 'grid main-side' : 'grid'}>
         {(plan || recent) && (
           <div className="grid">
-            {plan && <Plan items={items} />}
-            {recent && <Recent home={data} />}
+            {widgets.map((w) => (w === 'plan' && plan ? <Plan key={w} items={items} /> : w === 'recent' && recent ? <Recent key={w} home={data} /> : null))}
           </div>
         )}
         <div className="grid">
-          {goal && <Goal home={data} />}
-          {week && <Week home={data} />}
-          {reviews && <Reviews home={data} />}
+          {widgets.map((w) => (w === 'goal' && goal ? <Goal key={w} home={data} /> : w === 'week' && week ? <Week key={w} home={data} /> : w === 'reviews' && reviews ? <Reviews key={w} home={data} /> : null))}
         </div>
       </div>
     </div>
@@ -54,6 +53,7 @@ export function HomeScreen() {
 function Hero({ home, items }: { home: Home; items: SessionItem[] }) {
   const library = useLoad(api.library);
   const entry = home.recent[0] ?? library.data?.pieces[0];
+  const behind = usePicture(entry ? coverAddress(entry.piece.id, entry.piece.cover) : null);
   if (!entry) return <section className="hero" aria-busy="true" />;
   const { piece, sections, counts } = entry;
   const next = nextOf(entry);
@@ -62,6 +62,7 @@ function Hero({ home, items }: { home: Home; items: SessionItem[] }) {
   const met = home.goal.done >= home.goal.target;
   return (
     <section className="hero" aria-label="Continue">
+      {behind && <img className="hero-cover" src={behind} alt="" />}
       <PianoRoll piece={piece.id} first={next?.first_bar} last={next?.last_bar} moving />
       <div className="hero-text">
         <div className="grow">

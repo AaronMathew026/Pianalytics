@@ -1,10 +1,10 @@
-// The Windows app's update notice, under the top bar: "ready, installs when you close the app" with a
-// "Restart to update" button, or, for the portable zip (which cannot update itself), a link to the download.
-// Android updates itself natively, and the server there reports updates as unsupported, so nothing shows.
-import { useEffect, useState } from 'react';
-import { api, type UpdateStatus } from './api';
+// The update notice, under the top bar: "ready" with a button that installs it, or, for a copy that cannot update
+// itself (the portable zip), a link to the download.
+import { useState } from 'react';
+import type { UpdateStatus } from './api';
 import { IN_APP } from './platform';
-import { toast, usePoll } from './ui';
+import { toast } from './ui';
+import { checkForUpdate, installUpdate, useUpdate } from './updates';
 
 const DISMISSED = 'pianalytics.update-dismissed';
 
@@ -17,21 +17,15 @@ function readDismissed(): string | null {
 }
 
 export function UpdateBanner() {
-  const [u, setU] = useState<UpdateStatus | null>(null);
+  const u = useUpdate();
   const [dismissed, setDismissed] = useState(readDismissed);
   const [restarting, setRestarting] = useState(false);
-  const refresh = () => api.app().then((a) => setU(a.update), () => undefined);
-  useEffect(() => {
-    if (!IN_APP) void refresh();
-  }, []);
-  const working = u?.state === 'checking' || u?.state === 'downloading';
-  usePoll(refresh, working ? 5000 : 10 * 60 * 1000, !IN_APP && !!u && u.state !== 'unsupported');
 
-  if (!u || IN_APP || !u.latest) return null;
+  if (!u?.latest) return null;
   async function restart() {
-    setRestarting(true);
+    setRestarting(!IN_APP); // Android asks first, and the answer may be no
     try {
-      await api.installUpdate();
+      await installUpdate();
     } catch (e) {
       setRestarting(false);
       toast(e instanceof Error ? e.message : 'could not start the update', true);
@@ -48,13 +42,13 @@ export function UpdateBanner() {
             </>
           ) : (
             <>
-              <b>Pianalytics {u.latest} is ready.</b> <span className="muted">It installs when you close the app, or restart now.</span>
+              <b>Pianalytics {u.latest} is ready.</b> <span className="muted">{IN_APP ? 'Your pieces and progress are kept.' : 'It installs when you close the app, or restart now.'}</span>
             </>
           )}
         </span>
         {!restarting && u.state === 'ready' && (
           <button type="button" className="btn small primary" onClick={restart}>
-            Restart to update
+            {IN_APP ? 'Install' : 'Restart to update'}
           </button>
         )}
       </div>
@@ -67,9 +61,15 @@ export function UpdateBanner() {
           <b>Pianalytics {u.latest} is out.</b>{' '}
           <span className="muted">{u.can_install ? 'Automatic updates are off in Settings.' : 'This copy cannot update itself: download the new version.'}</span>
         </span>
-        <a className="btn small" href={u.release_page} target="_blank" rel="noreferrer">
-          Download
-        </a>
+        {u.can_install ? (
+          <button type="button" className="btn small" onClick={() => void checkForUpdate(true).catch(() => undefined)}>
+            Download
+          </button>
+        ) : (
+          <a className="btn small" href={u.release_page} target="_blank" rel="noreferrer">
+            Download
+          </a>
+        )}
         <button
           type="button"
           className="btn ghost small"
@@ -94,17 +94,17 @@ export function UpdateStatusLine({ u }: { u: UpdateStatus }) {
   const when = u.checked_at ? new Date(u.checked_at * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : null;
   const text: Record<UpdateStatus['state'], string> = {
     unsupported: '',
-    idle: 'Checks for updates a few seconds after the app opens, then every 6 hours.',
+    idle: 'Looks for a new version when the app opens, then every 6 hours.',
     checking: 'Checking for updates…',
     up_to_date: 'You have the latest version.',
     available: `Pianalytics ${u.latest} is out.${u.can_install ? '' : ' This copy (the portable zip or a run from source) cannot update itself.'}`,
-    downloading: `Downloading Pianalytics ${u.latest}…`,
-    ready: `Pianalytics ${u.latest} is downloaded and checked: it installs when you close the app.`,
+    downloading: `Downloading Pianalytics ${u.latest}${u.progress ? `, ${Math.round(u.progress * 100)}%` : ''}`,
+    ready: `Pianalytics ${u.latest} is downloaded and checked${IN_APP ? ': ready to install.' : ': it installs when you close the app.'}`,
     installing: `Installing Pianalytics ${u.latest}…`,
-    error: `The last check failed: ${u.error ?? 'unknown error'}. It tries again later.`,
+    error: `The last check did not work: ${(u.error ?? 'unknown error').replace(/\.$/, '')}. It tries again soon.`,
   };
   return (
-    <p className="small muted" style={{ margin: 0 }}>
+    <p className="small muted" style={{ margin: 0 }} role="status">
       {text[u.state]}
       {when && u.state !== 'checking' ? <span className="faint"> Last checked {when}.</span> : null}
     </p>

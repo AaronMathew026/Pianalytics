@@ -1,7 +1,8 @@
 """The Windows updater, against a fake GitHub (no network)."""
 import hashlib
-import json
 import re
+import time
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,19 @@ from fastapi.testclient import TestClient
 
 from pianalytics import __version__
 from pianalytics.server import create_app
-from pianalytics.updater import LATEST_URL, Updater, installer_name, is_newer, parse_version, sums_for
+from pianalytics.updater import (
+    CHECK_EVERY_S,
+    FIRST_CHECK_AFTER_S,
+    RETRY_AFTER_S,
+    SUMS_URL,
+    Updater,
+    download_url,
+    installer_name,
+    is_newer,
+    latest_installer,
+    parse_version,
+    sums_for,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,25 +41,28 @@ def test_versions():
 
 class FakeGitHub:
     def __init__(self, version="9.0.0", payload=b"installer bytes", listed=True, tamper=False):
-        self.version, self.payload, self.calls = version, payload, []
-        name = installer_name(version)
-        digest = hashlib.sha256(payload).hexdigest()
-        self.sums = (f"{digest}  {name}\n" if listed else "") + f"{'0' * 64}  other.apk\n"
-        self.tamper = tamper
-        self.release = {"tag_name": f"v{version}", "assets": [
-            {"name": name, "browser_download_url": "https://dl/setup"},
-            {"name": "SHA256SUMS.txt", "browser_download_url": "https://dl/sums"}]}
+        self.version, self.payload, self.calls, self.tamper = version, payload, [], tamper
+        name, digest = installer_name(version), hashlib.sha256(payload).hexdigest()
+        self.sums = (f"{digest}  {name}\n" if listed else "") + f"{'0' * 64}  Pianalytics-{version}-android.apk\n"
 
-    def __call__(self, url, dest=None, accept=None):
+    def __call__(self, url, dest=None, progress=None):
         self.calls.append(url)
-        if url == LATEST_URL:
-            return json.dumps(self.release).encode()
-        if url == "https://dl/sums":
+        if url == SUMS_URL:
             return self.sums.encode()
-        if url == "https://dl/setup":
-            Path(dest).write_bytes(self.payload + (b"!" if self.tamper else b""))
-            return None
-        raise AssertionError(url)
+        assert url == download_url(self.version), url
+        progress(0.5)
+        Path(dest).write_bytes(self.payload + (b"!" if self.tamper else b""))
+
+    @property
+    def downloads(self):
+        return self.calls.count(download_url(self.version))
+
+
+def until(u, *states):
+    end = time.monotonic() + 5
+    while u.status()["state"] not in states and time.monotonic() < end:
+        time.sleep(0.01)
+    return u.status()
 
 
 @pytest.fixture
@@ -71,7 +87,7 @@ def test_downloads_verifies_and_installs_on_exit(tmp_path, installed):
     target = tmp_path / "data" / "updates" / installer_name("9.0.0")
     assert target.read_bytes() == gh.payload
     u.check()  # checked again: the verified file is not downloaded twice
-    assert gh.calls.count("https://dl/setup") == 1
+    assert gh.downloads == 1
     # a restart remembers the waiting installer
     u2, spawned2 = make(tmp_path, installed, gh)
     assert u2.status()["state"] == "ready"
@@ -86,13 +102,12 @@ def test_restart_to_update_relaunches_and_closes_the_window(tmp_path, installed)
     assert not u.install_now()  # nothing ready yet
     u.check()
     assert u.install_now() and spawned[0][-1] == "/relaunch=1"
-    import time
     time.sleep(0.8)
     assert closed == [True]
 
 
 @pytest.mark.parametrize("gh, error", [
-    (FakeGitHub(listed=False), "does not list"),
+    (FakeGitHub(listed=False), "no Windows installer yet"),
     (FakeGitHub(tamper=True), "does not match its checksum"),
 ])
 def test_bad_downloads_are_not_installed(tmp_path, installed, gh, error):
@@ -116,10 +131,10 @@ def test_up_to_date_portable_and_switched_off(tmp_path, installed):
     portable.mkdir()
     gh = FakeGitHub()
     u, spawned = make(tmp_path, portable, gh)  # no uninstaller beside the exe: only says a new version is out
-    assert not u.can_install and u.check()["state"] == "available" and "https://dl/setup" not in gh.calls
+    assert not u.can_install and u.check()["state"] == "available" and not gh.downloads
     gh = FakeGitHub()
     u, spawned = make(tmp_path / "x", installed, gh, auto=lambda: False)
-    assert u.check()["state"] == "available" and "https://dl/setup" not in gh.calls and not u.install_on_exit()
+    assert u.check()["state"] == "available" and not gh.downloads and not u.install_on_exit()
 
 
 def test_network_errors_keep_a_ready_installer(tmp_path, installed):
@@ -127,7 +142,7 @@ def test_network_errors_keep_a_ready_installer(tmp_path, installed):
     u, spawned = make(tmp_path, installed, gh)
     u.check()
 
-    def offline(url, dest=None, accept=None):
+    def offline(url, dest=None, progress=None):
         raise OSError("network is unreachable")
     u._fetch = offline
     st = u.check()
@@ -142,5 +157,56 @@ def test_api(tmp_path, installed):
     app = client.app
     u, spawned = make(tmp_path, installed, FakeGitHub())
     app.state.updater = u
-    assert client.post("/api/app/update/check").json()["update"]["state"] == "ready"
+    assert client.post("/api/app/update/check").json()["update"]["state"] in ("checking", "downloading", "ready")  # answers at once
+    assert until(u, "ready")["latest"] == "9.0.0" and client.get("/api/app").json()["update"]["state"] == "ready"
     assert client.post("/api/app/update/install").json()["update"]["state"] == "installing" and spawned
+
+
+def test_the_newest_version_with_an_installer_is_found():
+    files = ["Pianalytics-3.9.0-windows-x64-setup.exe", "Pianalytics-3.10.0-windows-x64-setup.exe", "Pianalytics-4.0.0-android.apk", "SHA256SUMS.txt"]
+    assert latest_installer(dict.fromkeys(files, "a" * 64)) == "3.10.0" and latest_installer({}) is None
+
+
+def test_with_updates_off_a_new_version_is_fetched_only_when_asked_for(tmp_path, installed):
+    gh = FakeGitHub()
+    u, _ = make(tmp_path, installed, gh, auto=lambda: False)
+    assert u.check()["state"] == "available" and not gh.downloads
+    u.check_now(download=True)
+    assert until(u, "ready")["state"] == "ready" and gh.downloads == 1
+
+
+def test_a_failed_check_says_why_and_the_next_good_one_clears_it(tmp_path, installed):
+    u, _ = make(tmp_path, installed, FakeGitHub())
+    good = u._fetch
+
+    def broken(url, dest=None, progress=None):
+        raise urllib.error.URLError("getaddrinfo failed")
+    u._fetch = broken
+    assert "online" in u.check()["error"] and u.state == "error" and u.checked_at is None
+    u._fetch = good
+    assert u.check()["error"] is None and u.state == "ready"
+
+
+def test_the_background_check_tries_again_soon_after_a_failure(tmp_path, installed):
+    u, _ = make(tmp_path, installed, FakeGitHub())
+    outcomes, waits = iter(["down", "down", None]), []
+    u.check = lambda: {"error": next(outcomes)}
+
+    class Stop:
+        def wait(self, s):
+            waits.append(s)
+            return len(waits) == 4
+    u._stop = Stop()
+    u.start_background()
+    end = time.monotonic() + 3
+    while len(waits) < 4 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert waits == [FIRST_CHECK_AFTER_S, *RETRY_AFTER_S[:2], CHECK_EVERY_S]
+
+
+def test_old_downloads_are_cleared_once_up_to_date(tmp_path, installed):
+    u, _ = make(tmp_path, installed, FakeGitHub(version="2.3.0"))
+    u.dir.mkdir()
+    (u.dir / installer_name("2.3.0")).write_bytes(b"done with")
+    u.check()
+    assert list(u.dir.iterdir()) == []

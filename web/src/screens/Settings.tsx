@@ -1,20 +1,29 @@
 // Every setting takes effect as it is changed; nothing here has a Save button.
-import { Pause, Play, RefreshCw } from 'lucide-react';
+import { Pause, Play, RefreshCw, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, type AppInfo, type MidiPorts, type Role, type Settings, type SettingsPayload, type Widget } from '../api';
+import { api, type AppInfo, type ArtKind, type CardPart, type MenuItem, type MidiPorts, type SavedTheme, type Role, type Settings, type SettingsPayload, type Widget } from '../api';
 import { getPiano } from '../audio/piano';
 import { SOURCE_LABEL, type Source } from '../learn/input';
 import { IN_APP, TOUCH } from '../platform';
-import { contrast, loadSettings, updateSettings, useSettings } from '../prefs';
+import { ART_LABEL } from '../art';
+import { syncNow } from '../cloud';
+import { Art, Swatches } from '../covers';
+import { refreshProfile, useProfile } from '../me';
+import { PictureEditor } from '../PictureEditor';
+import { loadBlob, sendPicture } from '../pictures';
+import { contrast, loadSettings, SURFACES, updateSettings, useSettings } from '../prefs';
+import { patchOf, same, themeOf, THEMES } from '../themes';
 import { useAddress } from '../router';
 import { useKeys } from '../skills/keys';
-import { attempt, LoadError, Loading, Modal, PageHead, Segmented, Switch, useLoad } from '../ui';
+import { attempt, LoadError, Loading, Modal, Order, PageHead, Segmented, Switch, useLoad } from '../ui';
 import { UpdateStatusLine } from '../UpdateBanner';
+import { checkForUpdate, installUpdate, useUpdate } from '../updates';
 import { playClick } from '../viz/transport';
 import { Clock, Loop, Stage } from '../viz/visualiser';
 
 const PARTS = [
   { id: 'look', label: 'Appearance' },
+  { id: 'library', label: 'Library' },
   { id: 'notes', label: 'Falling notes' },
   { id: 'practice', label: 'Practice' },
   { id: 'piano', label: 'Piano and MIDI' },
@@ -45,6 +54,7 @@ export default function SettingsScreen() {
         </nav>
         <section className="panel" aria-label={PARTS.find((p) => p.id === part)!.label} key={part}>
           {part === 'look' && <Look s={s} />}
+          {part === 'library' && <LibraryLook s={s} />}
           {part === 'notes' && <Notes s={s} />}
           {part === 'practice' && <Practice data={data} />}
           {part === 'piano' && <Midi s={s} />}
@@ -107,10 +117,13 @@ const WIDGETS: [Widget, string][] = [
 ];
 function Look({ s }: { s: Settings }) {
   const a = s.appearance;
+  const l = s.look;
   const set = (p: Partial<Settings['appearance']>) => updateSettings({ appearance: p });
+  const more = (p: Partial<Settings['look']>) => updateSettings({ look: p });
   return (
     <>
       <h2>Appearance</h2>
+      <Themes s={s} />
       <Row title="Theme">
         <Segmented label="Theme" value={s.theme} onChange={(theme) => updateSettings({ theme })} options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }, { value: 'system', label: 'As the device' }]} />
       </Row>
@@ -136,9 +149,215 @@ function Look({ s }: { s: Settings }) {
       <Row title="Motion" note="Calm keeps fades and drops everything that moves">
         <Segmented label="Motion" value={a.motion} onChange={(motion) => set({ motion })} options={[{ value: 'full', label: 'Full' }, { value: 'calm', label: 'Calm' }, { value: 'off', label: 'None' }]} />
       </Row>
-      <h3 style={{ marginTop: 24 }}>On the Today page</h3>
-      {WIDGETS.map(([w, label]) => (
-        <Toggle key={w} title={label} value={a.widgets.includes(w)} onChange={(on) => set({ widgets: WIDGETS.map(([x]) => x).filter((x) => (x === w ? on : a.widgets.includes(x))) })} />
+      <Row title="Headings">
+        <Segmented label="Headings" value={l.headings} onChange={(headings) => more({ headings })} options={[{ value: 'serif', label: 'Classic' }, { value: 'sans', label: 'Modern' }]} />
+      </Row>
+      <Row title="Corners">
+        <Segmented label="Corners" value={l.corners} onChange={(corners) => more({ corners })} options={[{ value: 'sharp', label: 'Sharp' }, { value: 'soft', label: 'Soft' }, { value: 'round', label: 'Round' }]} />
+      </Row>
+      <PagePicture s={s} />
+      <h3 style={{ marginTop: 24 }}>Today page</h3>
+      <Order label="Panels on the Today page" items={WIDGETS} value={a.widgets} onChange={(widgets) => set({ widgets })} />
+      <h3 style={{ marginTop: 24 }}>Menu</h3>
+      <p className="small muted">Today, Settings and your profile are always there.</p>
+      <Order label="Menu" items={MENU} value={l.menu} onChange={(menu) => more({ menu })} />
+      <h3 style={{ marginTop: 24 }}>This device</h3>
+      <Row title="Start with">
+        <Segmented label="Start with" value={s.device.start} onChange={(start) => updateSettings({ device: { start } })} options={[{ value: 'home', label: 'Today' }, { value: 'library', label: 'Library' }, { value: 'skills', label: 'Exercises' }]} />
+      </Row>
+      <Toggle
+        title="Same look on all my devices"
+        note="With an account. Switched off, this device keeps a look of its own. Switched on again, its look goes to the others."
+        value={s.device.same_look}
+        onChange={(same_look) => updateSettings({ device: { same_look } })}
+      />
+    </>
+  );
+}
+
+const MENU: [MenuItem, string][] = [
+  ['library', 'Library'],
+  ['skills', 'Exercises'],
+  ['progress', 'Progress'],
+  ['community', 'Community (when signed in)'],
+];
+
+function Themes({ s }: { s: Settings }) {
+  const mine = s.look.themes;
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState('');
+  const now = themeOf(s);
+  const keep = (themes: SavedTheme[]) => updateSettings({ look: { themes } });
+  const tile = (t: SavedTheme, own: boolean) => {
+    const shown = t.theme === 'system' ? 'dark' : t.theme;
+    const [bg, panel] = SURFACES[shown][t.surface];
+    return (
+      <div key={(own ? 'own ' : '') + t.name} className="theme">
+        <button type="button" aria-pressed={same(t, now)} onClick={() => updateSettings(patchOf(t))}>
+          <span className={`theme-swatch ${t.corners}`} style={{ background: bg, color: shown === 'dark' ? '#f1eee8' : '#1a1b1e' }} aria-hidden="true">
+            <span style={{ background: panel }}>
+              <b className={t.headings}>Aa</b>
+              <i style={{ background: t.accent }} />
+              <i style={{ background: t.right }} />
+              <i style={{ background: t.left }} />
+            </span>
+          </span>
+          <span className="truncate">{t.name}</span>
+        </button>
+        {own && (
+          <button type="button" className="btn ghost small icon" aria-label={`Delete the theme ${t.name}`} onClick={() => keep(mine.filter((x) => x !== t))}>
+            <X />
+          </button>
+        )}
+      </div>
+    );
+  };
+  return (
+    <>
+      <div className="themes" role="group" aria-label="Themes">
+        {THEMES.map((t) => tile(t, false))}
+        {mine.map((t) => tile(t, true))}
+      </div>
+      {naming ? (
+        <form
+          className="row wrap"
+          style={{ marginBottom: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = name.trim();
+            if (!n) return;
+            keep([...mine.filter((x) => x.name !== n), themeOf(s, n)]);
+            setNaming(false);
+            setName('');
+          }}
+        >
+          <input className="input" style={{ width: 'auto' }} autoFocus aria-label="Name of the theme" placeholder="Name of the theme" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="btn primary" disabled={!name.trim()}>
+            Save theme
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setNaming(false)}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <button type="button" className="btn small" style={{ marginBottom: 12 }} disabled={mine.length >= 12} title={mine.length >= 12 ? 'Twelve at most: delete one first' : undefined} onClick={() => setNaming(true)}>
+          Keep my look as a theme
+        </button>
+      )}
+    </>
+  );
+}
+
+function PagePicture({ s }: { s: Settings }) {
+  const own = useProfile()?.person.pictures?.background;
+  const input = useRef<HTMLInputElement>(null);
+  const [cutting, setCutting] = useState<Blob | null>(null);
+  const [fresh, setFresh] = useState(false);
+  const l = s.look;
+  useEffect(() => void refreshProfile(), []);
+  const after = async () => {
+    await refreshProfile();
+    void syncNow();
+  };
+  return (
+    <>
+      <Row title="Picture behind the pages" note="Not behind lessons and the player">
+        <span className="row wrap" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn" onClick={() => input.current?.click()}>
+            {own ? 'Another picture' : 'Choose a picture'}
+          </button>
+          {own && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  setFresh(false);
+                  setCutting(await loadBlob('/api/pictures/background?part=source'));
+                }}
+              >
+                Crop
+              </button>
+              <button type="button" className="btn ghost" onClick={async () => (await attempt(() => api.removePicture('background'), 'Not removed')) && after()}>
+                Remove
+              </button>
+            </>
+          )}
+        </span>
+      </Row>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        hidden
+        aria-label="Choose a picture for the pages"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          setFresh(true);
+          setCutting(f);
+        }}
+      />
+      {own && (
+        <>
+          <Slider title="Fade the picture" note="So that words on it stay easy to read" value={l.page_dim} min={0.6} max={0.95} step={0.05} show={`${Math.round(l.page_dim * 100)}%`} onChange={(page_dim) => updateSettings({ look: { page_dim } })} />
+          <Slider title="Blur the picture" value={l.page_blur} min={0} max={24} step={2} show={l.page_blur ? String(l.page_blur) : 'Off'} onChange={(page_blur) => updateSettings({ look: { page_blur } })} />
+        </>
+      )}
+      <PictureEditor
+        open={cutting}
+        title="Picture behind the pages"
+        kind="background"
+        crop={fresh ? null : own?.meta.crop}
+        radius={12}
+        onCancel={() => setCutting(null)}
+        onDone={async ({ image, source, crop }) => {
+          await sendPicture('background', { kind: 'picture', crop }, image, source);
+          await after();
+          setCutting(null);
+        }}
+      />
+    </>
+  );
+}
+
+const PARTS_OF_A_CARD: [CardPart, string, string][] = [
+  ['details', 'Details', 'Composer, key and length'],
+  ['progress', 'Progress', 'The sections as keys, and when you last played'],
+  ['tags', 'Tags', ''],
+  ['buttons', 'Learn and Listen', ''],
+];
+function LibraryLook({ s }: { s: Settings }) {
+  const l = s.library;
+  const set = (p: Partial<Settings['library']>) => updateSettings({ library: p });
+  return (
+    <>
+      <h2>Library</h2>
+      <Row title="Show pieces as">
+        <Segmented label="Show pieces as" value={l.layout} onChange={(layout) => set({ layout })} options={[{ value: 'cards', label: 'Cards' }, { value: 'covers', label: 'Covers' }, { value: 'list', label: 'List' }]} />
+      </Row>
+      <h3 style={{ margin: '20px 0 4px' }}>Usual cover</h3>
+      <p className="small muted" style={{ marginBottom: 12 }}>
+        For every piece without a cover of its own. To give a piece your own picture, open its menu in the Library and choose Change the cover.
+      </p>
+      <div className="cover-kinds" role="group" aria-label="Usual cover">
+        {(Object.keys(ART_LABEL) as ArtKind[]).map((k) => (
+          <button key={k} type="button" aria-pressed={l.art === k} onClick={() => set({ art: k })}>
+            <span className="cover">
+              <Art kind={k === 'notes' ? 'roll' : k} colour={l.art_colour} of="preview" />
+              {k === 'initial' && <b>P</b>}
+            </span>
+            {ART_LABEL[k]}
+          </button>
+        ))}
+      </div>
+      <Row title="Colour">
+        <Swatches label="Colour" none="Your colours" value={l.art_colour} onChange={(art_colour) => set({ art_colour })} />
+      </Row>
+      <h3 style={{ marginTop: 24 }}>On each piece</h3>
+      {PARTS_OF_A_CARD.map(([p, label, note]) => (
+        <Toggle key={p} title={label} note={note || undefined} value={l.show.includes(p)} onChange={(on) => set({ show: PARTS_OF_A_CARD.map(([x]) => x).filter((x) => (x === p ? on : l.show.includes(x))) })} />
       ))}
     </>
   );
@@ -164,6 +383,10 @@ function Notes({ s }: { s: Settings }) {
       <Toggle title="Names on the keys" value={g.key_names} onChange={(key_names) => set({ key_names })} />
       {!TOUCH && <Toggle title="Computer keys on the keys" note="The letter that plays each key, when no piano is connected" value={g.key_letters} onChange={(key_letters) => set({ key_letters })} />}
       <Toggle title="Beat lines" value={g.beat_lines} onChange={(beat_lines) => set({ beat_lines })} />
+      <Toggle title="The cover behind the notes" note="For pieces with a cover picture of their own" value={s.look.backdrop === 'cover'} onChange={(on) => updateSettings({ look: { backdrop: on ? 'cover' : 'plain' } })} />
+      {s.look.backdrop === 'cover' && (
+        <Slider title="Darken the cover" note="So that the notes stand out" value={s.look.backdrop_dim} min={0.4} max={0.95} step={0.05} show={`${Math.round(s.look.backdrop_dim * 100)}%`} onChange={(backdrop_dim) => updateSettings({ look: { backdrop_dim } })} />
+      )}
       <Slider title="Speed" note="How much music is on screen at once. Less falls faster." value={g.lookahead} min={1} max={8} step={0.5} show={`${g.lookahead} s`} onChange={(lookahead) => set({ lookahead })} />
     </>
   );
@@ -489,31 +712,38 @@ function ModelName({ role, value }: { role: Role; value: string }) {
 
 function About({ s }: { s: Settings }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
-  const [checking, setChecking] = useState(false);
+  const u = useUpdate();
   useEffect(() => void api.app().then(setInfo, () => undefined), []);
-  const u = info?.update;
-  async function check() {
-    setChecking(true);
-    await attempt(async () => {
-      const r = await api.checkUpdate();
-      setInfo((i) => i && { ...i, update: r.update });
-    }, 'Could not check');
-    setChecking(false);
-  }
+  const working = u?.state === 'checking' || u?.state === 'downloading' || u?.state === 'installing';
+  const go = (f: () => Promise<void>, failed: string) => void attempt(f, failed);
   return (
     <>
       <h2>About</h2>
-      <Row title="Pianalytics" note={IN_APP ? 'Looks for a new version each time it opens, and asks before installing it.' : u && u.state === 'unsupported' ? 'Running from source: update it with git pull.' : u && <UpdateStatusLine u={u} />}>
+      <Row title="Pianalytics" note={u && (u.state === 'unsupported' ? 'Running from source: update it with git pull.' : <UpdateStatusLine u={u} />)}>
         <span className="tabular">{info ? `Version ${info.version}` : ''}</span>
       </Row>
-      {u && u.state !== 'unsupported' && !IN_APP && (
+      {u && u.state !== 'unsupported' && (
         <>
-          <Toggle title="Update by itself" note="Downloads a new version and installs it when the app closes" value={s.updates.auto} onChange={(auto) => updateSettings({ updates: { auto } })} />
-          <Row title="Look for a new version">
-            <button type="button" className="btn" onClick={() => void check()} disabled={checking || u.state === 'checking' || u.state === 'downloading'}>
-              {checking ? 'Checking' : 'Check now'}
-            </button>
+          <Row title="Look for a new version" note={IN_APP ? 'Also done by itself when you open the app, at most every 6 hours' : undefined}>
+            {u.state === 'ready' ? (
+              <button type="button" className="btn primary" onClick={() => go(installUpdate, 'Not installed')}>
+                {IN_APP ? `Install ${u.latest}` : `Restart and install ${u.latest}`}
+              </button>
+            ) : u.state === 'available' && u.can_install ? (
+              <button type="button" className="btn primary" onClick={() => go(() => checkForUpdate(true), 'Not downloaded')}>
+                Download {u.latest}
+              </button>
+            ) : u.state === 'available' ? (
+              <a className="btn primary" href={u.release_page} target="_blank" rel="noreferrer">
+                Get {u.latest}
+              </a>
+            ) : (
+              <button type="button" className="btn" onClick={() => go(() => checkForUpdate(), 'Could not check')} disabled={working}>
+                {u.state === 'downloading' ? 'Downloading' : working ? 'Checking' : 'Check now'}
+              </button>
+            )}
           </Row>
+          {!IN_APP && <Toggle title="Update by itself" note="Downloads a new version and installs it when the app closes" value={s.updates.auto} onChange={(auto) => updateSettings({ updates: { auto } })} />}
         </>
       )}
       <Row title="Where your things are" note="Pieces, courses and progress are stored on this device. With an account they are also kept on your own server.">

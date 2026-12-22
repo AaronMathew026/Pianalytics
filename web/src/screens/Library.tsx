@@ -1,13 +1,14 @@
-import { Download, EllipsisVertical, FileMusic, Music, Pencil, Play, Search, Star, Trash2, Upload } from 'lucide-react';
+import { Download, EllipsisVertical, FileMusic, Image, Music, Pencil, Play, Search, Star, Trash2, Upload } from 'lucide-react';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
-import { api, type LibraryEntry, type Piece } from '../api';
+import { api, type CardPart, type LibraryEntry, type Piece } from '../api';
 import { ProgressLine } from '../course/AiPlan';
 import { addFiles } from '../course/AddFiles';
 import { fmtDuration, fmtRelativeDay, generationLabel, plural } from '../format';
 import { useDataChanged } from '../fresh';
 import { nextOf, reviewDue } from '../learn/course';
 import { IN_APP, TOUCH } from '../platform';
-import { PianoRoll } from '../roll';
+import { CoverArt, CoverEditor } from '../covers';
+import { updateSettings, useSettings } from '../prefs';
 import { learnHref, navigate, pieceHref, playHref, useAddress } from '../router';
 import { attempt, Confirm, Empty, LoadError, Loading, Menu, Modal, PageHead, SectionStrip, toast, useLoad, usePoll } from '../ui';
 import { StarterList } from './Home';
@@ -36,6 +37,9 @@ export function LibraryScreen() {
   const [starters, setStarters] = useState(false);
   const [editing, setEditing] = useState<Piece | null>(null);
   const [deleting, setDeleting] = useState<Piece | null>(null);
+  const [covering, setCovering] = useState<Piece | null>(null);
+  const lib = useSettings()?.settings.library;
+  const layout = lib?.layout ?? 'cards';
   const input = useRef<HTMLInputElement>(null);
   usePoll(reload, 2000, !!data?.pieces.some((p) => generationLabel(p.generation).busy)); // a course being written moves
 
@@ -105,6 +109,11 @@ export function LibraryScreen() {
               </option>
             ))}
           </select>
+          <select className="input" style={{ width: 'auto' }} aria-label="Show as" value={layout} onChange={(e) => updateSettings({ library: { layout: e.target.value as 'cards' | 'covers' | 'list' } })}>
+            <option value="cards">Cards</option>
+            <option value="covers">Covers</option>
+            <option value="list">List</option>
+          </select>
           {(starred || due || tags.length > 0) && (
             <div className="row wrap" style={{ flexBasis: '100%' }}>
               {starred && chip('star', 'Favourites')}
@@ -136,20 +145,21 @@ export function LibraryScreen() {
           {query ? `No piece here has “${query}” in its title, composer, key or tags.` : 'No piece has this label any more.'}
         </Empty>
       ) : (
-        <div className="pieces">
+        <div className={`pieces as-${layout}`}>
           {shown.map((e) => (
-            <PieceCard key={e.piece.id} entry={e} onStar={() => void star(e.piece)} onEdit={() => setEditing(e.piece)} onDelete={() => setDeleting(e.piece)} />
+            <PieceCard key={e.piece.id} entry={e} show={lib?.show ?? ['details', 'progress', 'tags', 'buttons']} covers={layout === 'covers'} onCover={() => setCovering(e.piece)} onStar={() => void star(e.piece)} onEdit={() => setEditing(e.piece)} onDelete={() => setDeleting(e.piece)} />
           ))}
         </div>
       )}
       <Starters open={starters} onClose={() => setStarters(false)} />
       <EditPiece piece={editing} tags={tags} onClose={() => setEditing(null)} onSaved={reload} />
+      <CoverEditor piece={covering} onClose={() => setCovering(null)} />
       <DeletePiece piece={deleting} onClose={() => setDeleting(null)} onConfirm={remove} />
     </div>
   );
 }
 
-function PieceCard({ entry, onStar, onEdit, onDelete }: { entry: LibraryEntry; onStar: () => void; onEdit: () => void; onDelete: () => void }) {
+function PieceCard({ entry, show, covers, onCover, onStar, onEdit, onDelete }: { entry: LibraryEntry; show: CardPart[]; covers: boolean; onCover: () => void; onStar: () => void; onEdit: () => void; onDelete: () => void }) {
   const { piece, sections, counts, generation } = entry;
   const gen = generationLabel(generation);
   const next = nextOf(entry);
@@ -158,7 +168,7 @@ function PieceCard({ entry, onStar, onEdit, onDelete }: { entry: LibraryEntry; o
   return (
     <article className="piece-card" aria-label={piece.title}>
       <a className="piece-art" href={pieceHref(piece.id)} tabIndex={-1} aria-hidden="true">
-        <PianoRoll piece={piece.id} />
+        <CoverArt piece={piece} />
       </a>
       <div className="piece-info">
         <div>
@@ -167,19 +177,21 @@ function PieceCard({ entry, onStar, onEdit, onDelete }: { entry: LibraryEntry; o
               {piece.title}
             </a>
           </h2>
-          <p className="small muted truncate">
-            {[piece.composer, piece.key, plural(piece.bars, 'bar'), fmtDuration(piece.duration_s)].filter(Boolean).join(', ')}
-          </p>
+          {show.includes('details') && (
+            <p className="small muted truncate">
+              {[piece.composer, piece.key, plural(piece.bars, 'bar'), fmtDuration(piece.duration_s)].filter(Boolean).join(', ')}
+            </p>
+          )}
         </div>
-        <SectionStrip sections={sections} />
-        <p className="small muted">
+        {show.includes('progress') && !covers && <SectionStrip sections={sections} />}
+        {show.includes('progress') && !covers && <p className="small muted">
           {done} of {plural(sections.length, 'section')} mastered{piece.last_played_at ? `, played ${fmtRelativeDay(piece.last_played_at)}` : ', not played yet'}
-        </p>
-        {(due > 0 || piece.tags.length > 0 || gen.failed) && (
+        </p>}
+        {(due > 0 || (show.includes('tags') && piece.tags.length > 0) || gen.failed) && (
           <div className="row wrap">
             {due > 0 && <span className="badge accent">{plural(due, 'review')} due</span>}
             {gen.failed && <span className="badge bad" title={generation.error ?? undefined}>AI course failed</span>}
-            {piece.tags.map((t) => (
+            {show.includes('tags') && piece.tags.map((t) => (
               <span key={t} className="badge">
                 {t}
               </span>
@@ -193,12 +205,16 @@ function PieceCard({ entry, onStar, onEdit, onDelete }: { entry: LibraryEntry; o
         )}
       </div>
       <div className="piece-foot">
-        <a className="btn small" href={learnHref(piece.id, next?.id)}>
-          {due > 0 ? 'Review' : piece.last_played_at ? 'Continue' : 'Learn'}
-        </a>
-        <a className="btn small ghost" href={playHref(piece.id)}>
-          <Play aria-hidden="true" /> Listen
-        </a>
+        {show.includes('buttons') && (
+          <>
+            <a className="btn small" href={learnHref(piece.id, next?.id)}>
+              {due > 0 ? 'Review' : piece.last_played_at ? 'Continue' : 'Learn'}
+            </a>
+            <a className="btn small ghost listen" href={playHref(piece.id)} aria-label="Listen">
+              <Play aria-hidden="true" /> <span>Listen</span>
+            </a>
+          </>
+        )}
         <span className="grow" />
         <button type="button" className="btn ghost small icon star" aria-pressed={piece.favourite} aria-label={`Favourite: ${piece.title}`} onClick={onStar}>
           <Star />
@@ -206,6 +222,9 @@ function PieceCard({ entry, onStar, onEdit, onDelete }: { entry: LibraryEntry; o
         <Menu label={`More for ${piece.title}`} icon={EllipsisVertical}>
           <button type="button" onClick={onEdit}>
             <Pencil aria-hidden="true" /> Edit details
+          </button>
+          <button type="button" onClick={onCover}>
+            <Image aria-hidden="true" /> Change the cover
           </button>
           {!IN_APP && (
             <a href={`/api/pieces/${piece.id}/midi`} download>

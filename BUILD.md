@@ -197,7 +197,7 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 
 ## The installable apps
 
-A version tag (`git tag v3.1.0 && git push origin v3.1.0`, matching `version` in `server/pyproject.toml`) runs
+A version tag (`git tag v3.2.0 && git push origin v3.2.0`, matching `version` in `server/pyproject.toml`) runs
 `.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
 `SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
 
@@ -210,14 +210,17 @@ smoke-tests the built exe (`Pianalytics.exe --smoke` checks the API, the page an
 installs it silently, checks the Start menu entry, smoke-tests the installed copy, installs it again over
 itself with `/relaunch=1` (the update path) and checks that the app opens again, and uninstalls it.
 
-**Updates (Windows).** The installed app updates itself (`pianalytics/updater.py`). About 15 s after it opens,
-and every 6 hours, it asks GitHub for the latest release (`api.github.com/repos/.../releases/latest`). A newer
-version's `Pianalytics-<version>-windows-x64-setup.exe` is downloaded into `%LOCALAPPDATA%\Pianalytics\updates`
+**Updates (Windows).** The installed app updates itself (`pianalytics/updater.py`). About 5 s after it opens,
+and every 6 hours, it reads the latest release's `SHA256SUMS.txt`, whose file names say which version is out (an
+ordinary download address, without the API's limit of 60 requests an hour for each internet address). A check that
+failed is tried again after 1, 5, 15 and 60 minutes. HTTPS trusts Mozilla's certificates (`certifi`) as well as
+those of Windows (`net.py`). A newer version's `Pianalytics-<version>-windows-x64-setup.exe` is downloaded into `%LOCALAPPDATA%\Pianalytics\updates`
 and checked against the release's `SHA256SUMS.txt`; a file that does not match is deleted. The verified
 installer runs silently (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`) when the window is
 closed, or at once from the banner's **Restart to update**, which adds `/relaunch=1` so the installer opens the
-app again (`[Run]` in `pianalytics.iss`). Settings > Updates switches this off (`updates.auto`) and has
-**Check now**. The portable zip (no `unins000.exe` beside the exe) and runs from source never install anything;
+app again (`[Run]` in `pianalytics.iss`). Settings > About switches this off (`updates.auto`) and has
+**Check now**. `--smoke` runs the check too, so a build that cannot find updates fails (set `PIANALYTICS_OFFLINE=1`
+to allow that without a network). The portable zip (no `unins000.exe` beside the exe) and runs from source never install anything;
 they only show that a new version is out, with a link. Copies of 2.2.0 and earlier have no updater, and 2.3.0
 stopped before its first check (the Edge relaunch fixed in 2.3.1): install the newest release by hand once.
 
@@ -226,7 +229,7 @@ cd web && npm ci && npm run build && cd ..
 pip install "./server[midi]" "pyinstaller==6.*"
 python packaging/version.py --win-resource      # Windows only: the exe's version resource
 pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
-iscc /DAppVersion=3.1.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-3.1.0-windows-x64-setup.exe
+iscc /DAppVersion=3.2.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-3.2.0-windows-x64-setup.exe
 ```
 
 **Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
@@ -244,7 +247,7 @@ and off, and the sustain pedal, through `MidiParser.kt`. Claude Code is off on A
 cd web && npm ci && npm run build && cd ..
 python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
 python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
-cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=3.1.0   # JDK 17, Android SDK 34
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=3.2.0   # JDK 17, Android SDK 34
 ```
 
 Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -259,18 +262,19 @@ the tag, with the keystore kept outside the repository, and added to the release
 ```sh
 export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
 export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-cd packaging/android && ./gradlew assembleRelease -PappVersion=3.1.0
+cd packaging/android && ./gradlew assembleRelease -PappVersion=3.2.0
 ```
 
-**Updates (Android).** `Updater.kt` checks the latest GitHub release when the app opens (at most every 6 hours).
-If it is newer and has `Pianalytics-<version>-android.apk`, the APK is downloaded into the app's cache, checked
-against `SHA256SUMS.txt` when it is listed there, and checked to be this package, a higher version code and
+**Updates (Android).** `Updater.kt` reads the latest release's `SHA256SUMS.txt` when the app opens or comes back into
+view (at most every 6 hours; 2 minutes after a check that failed), and at once from Settings > About > **Check now**
+(`window.PianalyticsUpdates`, see `web/src/updates.ts`). If it lists a newer `Pianalytics-<version>-android.apk`, the
+APK is downloaded into the app's cache, checked against that checksum, and checked to be this package, a higher version code and
 signed with the same certificate as the installed app (otherwise Android could not install it over this copy).
 The app then offers **Install**; it installs through a `PackageInstaller` session, after Android's own
 confirmation (and, the first time, permission to install unknown apps). These are the app's only permissions:
 `INTERNET` for the check and `REQUEST_INSTALL_PACKAGES`. Since the release APK is signed locally and uploaded
-after the release is published, Android copies see an update only once that APK is on the release; add it to
-`SHA256SUMS.txt` as well, or the signature check alone guards it. Debug builds never check.
+after the release is published, Android copies see an update only once that APK is on the release **and listed in
+its `SHA256SUMS.txt`**: an APK that is not listed is not found. Debug builds never check.
 
 To let the workflow sign and publish the APK itself, add those four secrets to the repository.
 
@@ -289,7 +293,7 @@ To let the workflow sign and publish the APK itself, add those four secrets to t
 | The sound of the piano (`/ws/midi`, `web/src/audio/live.ts`) | With a fake USB piano and headless Chromium, from the key press reaching the server to the first sounding sample leaving the page's audio graph, 30 notes each: median 2 ms, maximum 5 ms, also with the page's main thread kept busy 12 ms of every frame (3.0.0, in a lesson: 6 and 12 ms; busy: 10 and 17 ms). **Not included, and not measured on hardware:** the USB and driver part, and the sound device's own buffer, for which the shortest one on offer is asked. On Android the direct route from the shell to the audio thread was tested with a stand-in for the shell only. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
 | Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners in pytest, and was run twice against the real CLI on 2026-12-19 with `claude-haiku-5-5` for both steps on an 8-bar generated study: both runs produced a valid plan and a guide that kept to it at the first attempt, and the second run was watched in the browser (the AI plan tab's live sections, progress, log and plan; the Library card's progress). Longer pieces, other models and the retry path have not been run for real. |
-| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.1 updating itself to a later release) has not happened yet, since 3.0 is the first release after it. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |
+| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v3.1.0 release, also with no system certificates; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.1 updating itself to a later release) has not happened yet, since 3.0 is the first release after it. Android: the rules are JVM unit-tested, the app compiles and passes lint, and Settings and the notice were tested with a stand-in for the shell; **the updater has not run on a device**. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
 | Browsers other than Edge and headless Chromium | Not tried. |
 | Windows app (PyInstaller build, installer) | The same spec was built with PyInstaller on Linux and the frozen app passed `--smoke` and the full browser drive (lessons, play bars, a paused take). The Windows build, the installer, a silent install, the installed app's smoke test and the uninstall run on the GitHub Windows runner in the release workflow. **Not run on a person's Windows PC**, and the app-mode window (Edge `--app`) was not seen on screen. |

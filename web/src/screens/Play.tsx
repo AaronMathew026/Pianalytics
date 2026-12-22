@@ -2,6 +2,7 @@
 // metronome, a loop that can speed up as it goes round, and replays of your own takes.
 import { ArrowDownNarrowWide, Minus, Plus, Repeat, SlidersHorizontal, Timer, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBackdrop } from '../backdrop';
 import { PianoSound } from '../PianoSound';
 import { api, type TakeRecord } from '../api';
 import type { TimedNote } from '../audio/scheduler';
@@ -42,6 +43,7 @@ export function PlayScreen({ piece, take, section }: { piece: string; take?: str
 function Player({ course, takeId, sectionId }: { course: Course; takeId?: string; sectionId?: string }) {
   const { entry, guide, takes } = course;
   const piece = entry.piece;
+  useBackdrop(piece);
   const settings = useSettings()?.settings ?? course.settings.settings;
   const count = course.score.bars.length;
   const opening = guide.sections.find((s) => s.id === sectionId);

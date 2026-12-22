@@ -31,7 +31,9 @@ from fastapi.concurrency import run_in_threadpool
 from . import __version__
 from .guide import GuideError, validate_guide
 from .mastery import SectionState, merge_states
-from .settings import DEVICE_SECTIONS, SECTIONS
+from .net import tls
+from .pictures import MAX_PICTURE, MAX_SOURCE, PERSONAL, PictureMeta, decode, encode
+from .settings import DEVICE_SECTIONS, LOOK_SECTIONS, SECTIONS, known_fields
 from .store import PieceError, Store, now_ms
 from .teaching import Teacher
 
@@ -54,7 +56,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_opener = urllib.request.build_opener(_NoRedirect)
+_opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=tls())) if sys.platform != "emscripten" else None
 
 
 def _urllib(method: str, url: str, headers: dict[str, str], body: bytes | None) -> tuple[int, bytes, str]:
@@ -112,6 +114,8 @@ def _dump(data: dict) -> str:
 
 
 def _hash(data: dict | None) -> str:
+    if data and "sha256" in data:  # a picture: its checksum stands for it
+        data = {k: v for k, v in data.items() if k not in ("image", "source")}
     return "deleted" if data is None else hashlib.sha256(_dump(data).encode()).hexdigest()[:32]
 
 
@@ -125,6 +129,11 @@ class Records:
     def _db(self):
         from contextlib import closing
         return closing(self.store._connect())
+
+    def shared_settings(self) -> set[str]:
+        """The settings sections that go to the account: without the look, if this device keeps its own."""
+        own = LOOK_SECTIONS if not self.store.settings().device.same_look else ()
+        return {s for s in SECTIONS if s not in DEVICE_SECTIONS and s not in own}
 
     def shas(self) -> dict[str, str]:
         return {p.id: p.sha256 for p in self.store.pieces()}
@@ -156,11 +165,25 @@ class Records:
                 state = {k: r[k] for k in ("section_id", "status", "rung", "mastered_on", "review_base", "review_index", "last_review", "lapses",
                                            "first_bar", "last_bar")} | {"clean_days": json.loads(r["clean_days"])}
                 out["mastery", f"{r[0]}/{r['section_id']}"] = {"piece": r[0], "updated_at": _ms(r["updated_at"]), "data": state}
+            shared = self.shared_settings() if only in (None, "", "me") else set()
             for r in db.execute("SELECT section, value_json, updated_at FROM settings") if not only else ():
-                if r[0] in SECTIONS and r[0] not in DEVICE_SECTIONS:
+                if r[0] in shared:
                     value = json.loads(r[1])
                     out["settings", r[0]] = {"piece": None, "updated_at": r[2], "data": value if isinstance(value, dict) else {"value": value}}
+        shas = {p.id: p.sha256 for p in pieces}
+        for p in self.store.pictures() if only != "" else ():  # without the pictures themselves: see picture()
+            sha = shas.get(p["key"])
+            personal = only in (None, "me") and p["key"] in PERSONAL and (p["key"] != "background" or "look" in shared)
+            if sha or personal:
+                out["picture", f"{sha}/cover" if sha else f"me/{p['key']}"] = {
+                    "piece": sha, "updated_at": p["updated_at"], "data": {"meta": p["meta"], "sha256": p["sha256"]}}
         return out
+
+    def picture(self, key: str) -> dict | None:
+        """A picture's record as it is sent, bytes included."""
+        owner, name = key.split("/")
+        p = self.store.picture(name if owner == "me" else owner[:16])
+        return p and {"meta": p["meta"], "sha256": p["sha256"], "image": encode(p["image"]), "source": encode(p["source"])}
 
     @staticmethod
     def review_key(sha: str, r: dict) -> str:
@@ -232,8 +255,13 @@ class Records:
         Raises ValueError/KeyError if it makes no sense."""
         c, key, data, at = r["collection"], r["key"], r["data"], r["updated_at"]
         if c == "settings":
-            if key in SECTIONS and key not in DEVICE_SECTIONS and data is not None:
-                self.store.update_settings({key: data["value"] if set(data) == {"value"} else data}, at)
+            if key in self.shared_settings() and data is not None:
+                self.store.update_settings({key: data["value"] if set(data) == {"value"} else known_fields(key, data)}, at)
+            return True
+        if c == "picture" and key.startswith("me/"):
+            name = key[3:]
+            if name in PERSONAL and (name != "background" or "look" in self.shared_settings()):
+                self._take_picture(name, data, at)
             return True
         sha = key.split("/")[0]
         pid = sha[:16]
@@ -247,13 +275,15 @@ class Records:
             self.store.update_piece(pid, {"title": str(data["title"])[:200], "composer": str(data.get("composer", ""))[:120],
                                           "tags": [str(t)[:40] for t in data.get("tags", [])][:20], "favourite": bool(data.get("favourite")),
                                           "imported_at": data["imported_at"]}, at)
-        elif data is None:
+        elif data is None and c != "picture":
             pass  # a course or a section map that was replaced: its replacement is a record of its own
         elif c == "guide":
             guide = validate_guide(data["content"], sha256=sha, bars=piece.bars)
             with self.teacher._guide_lock:
                 self.store.set_guide(pid, "done", guide=guide.model_dump(mode="json"), generator="model", model=data.get("model"))
                 self.teacher._store_sections(pid, guide)
+        elif c == "picture":
+            self._take_picture(pid, data, at)
         elif c == "plan":
             self.store.set_plan(pid, "done", plan=data["content"], generator="model", model=data.get("model"))
         elif c == "lesson":
@@ -269,6 +299,13 @@ class Records:
                 states = [(merge_states(s, new) if merge else new) if s.section_id == sec.id else s for s in states]
                 self.store.save_mastery(pid, states, datetime.fromtimestamp(at / 1000, timezone.utc).isoformat(timespec="milliseconds"))
         return True
+
+    def _take_picture(self, key: str, data: dict | None, at: int) -> None:
+        if data is None:
+            self.store.delete_picture(key)
+        else:
+            self.store.set_picture(key, PictureMeta.model_validate(data["meta"]).model_dump(), decode(data.get("image"), MAX_PICTURE),
+                                   decode(data.get("source"), MAX_SOURCE), at)
 
     def apply_addition(self, r: dict) -> None:
         c, key, data = r["collection"], r["key"], r["data"]
@@ -488,6 +525,7 @@ class Cloud:
     async def _push(self) -> int:
         def changes():
             docs, state = self.records.docs(), self.records.state()
+            own_look = "look" not in self.records.shared_settings()
             out = []
             for (c, key), d in docs.items():
                 old = state.get((c, key))
@@ -495,7 +533,7 @@ class Cloud:
                     out.append({"collection": c, "key": key, "piece": d["piece"], "data": d["data"],
                                 "updated_at": max(d["updated_at"], old[1] + 1 if old else 0)})
             gone = [(c, key, at) for (c, key), (h, at) in state.items()
-                    if (c, key) not in docs and h != "deleted" and c in ("piece", "guide", "plan", "lesson", "mastery")]
+                    if (c, key) not in docs and h != "deleted" and c in ("piece", "guide", "plan", "lesson", "mastery", "picture") and not (own_look and key == "me/background")]
             dead = {key for c, key, _ in gone if c == "piece"}
             for c, key, at in gone:
                 if c == "piece" or key.split("/")[0] not in dead:  # the server drops what belonged to a deleted piece
@@ -504,6 +542,8 @@ class Cloud:
             adds = [k for k in self.records.additions() if k not in state]
             return out, adds, dead
         docs, adds, dead = await run_in_threadpool(changes)
+        if any(d["collection"] == "picture" for d in docs) and "picture" not in (await self.call("GET", "health")).get("collections", ()):
+            docs = [d for d in docs if d["collection"] != "picture"]  # an older server: they stay on this device until it is updated
 
         new_files = [d["key"] for d in docs if d["collection"] == "piece" and d["data"] is not None]
         if new_files:
@@ -512,7 +552,7 @@ class Cloud:
                 if sha not in there:
                     await self.call("PUT", f"midi/{sha}", raw=await run_in_threadpool(self.store.midi_bytes, sha[:16]))
         # documents in the order a new device needs them
-        rank = ("piece", "guide", "plan", "lesson", "mastery", "settings")
+        rank = ("piece", "guide", "plan", "lesson", "mastery", "picture", "settings")
         docs.sort(key=lambda d: rank.index(d["collection"]))
         cursors = await run_in_threadpool(self.store.cloud)
         head = cursors.get("docs", 0) if cursors.get("docs", 0) == cursors.get("append", 0) else -1
@@ -541,6 +581,11 @@ class Cloud:
             batch, size = [], 0
 
         for d in docs:
+            if d["collection"] == "picture" and d["data"] is not None:
+                full = await run_in_threadpool(self.records.picture, d["key"])
+                if full is None:
+                    continue  # removed a moment ago: the next sync says so
+                d = d | {"data": full}
             batch.append(d)
             size += len(_dump(d))
             if size > BATCH_BYTES or len(batch) >= BATCH_RECORDS:
@@ -629,6 +674,20 @@ def register_cloud(app: FastAPI, store: Store, teacher: Teacher, request=http) -
     async def sign_out():
         """What is on this device stays."""
         return await cloud.sign_out()
+
+    @app.get("/api/cloud/sessions")
+    async def sessions():
+        """The devices signed in to the account."""
+        return await run(cloud.call("GET", "auth/sessions"))
+
+    @app.delete("/api/cloud/sessions/{session_id}", status_code=204)
+    async def end_session(session_id: int):
+        await run(cloud.call("DELETE", f"auth/sessions/{session_id}"))
+
+    @app.post("/api/cloud/password", status_code=204)
+    async def password(body: dict = Body(...)):
+        """``{"current", "new"}``. Signs every other device out."""
+        await run(cloud.call("POST", "auth/password", json_body={"current": str(body.get("current", "")), "new": str(body.get("new", ""))}))
 
     @app.post("/api/cloud/sync")
     async def sync():

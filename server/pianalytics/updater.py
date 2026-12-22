@@ -1,8 +1,10 @@
 """Automatic updates for the Windows app.
 
 The installed app (the Inno Setup installer puts it in %LOCALAPPDATA%\\Programs\\Pianalytics, with an
-uninstaller beside it) checks the latest GitHub release in the background: at start and every few hours.
-When the release is newer it downloads ``Pianalytics-<version>-windows-x64-setup.exe`` into the data folder
+uninstaller beside it) checks the latest GitHub release in the background: at start and every few hours, and soon
+again after a check that failed. The release's ``SHA256SUMS.txt`` says which version is out: it lists every file, and
+its address (``releases/latest/download/``) is an ordinary web address, without the GitHub API's limit of 60 requests
+an hour for everyone behind the same internet address. When the release is newer the app downloads ``Pianalytics-<version>-windows-x64-setup.exe`` into the data folder
 and checks it against the release's ``SHA256SUMS.txt``. A verified installer is then run silently either when
 the app is closed, or at once when the person chooses "Restart to update" (the installer then opens the app
 again, see ``/relaunch=1`` in ``packaging/windows/pianalytics.iss``).
@@ -11,7 +13,7 @@ The portable zip and runs from source never install anything: they only say that
 Updates can be switched off in Settings (``updates.auto``); then nothing is downloaded or installed, but a
 newer version is still shown. Android updates itself natively (``packaging/android/.../Updater.kt``).
 
-Only the release's tag, asset names and download URLs are read from GitHub; nothing about the person is sent
+Only that list and the installer are fetched from GitHub; nothing about the person is sent
 (the requests carry a generic User-Agent and no identifiers).
 """
 from __future__ import annotations
@@ -21,21 +23,26 @@ import json
 import logging
 import os
 import re
+import ssl
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
+from .net import tls
+
 log = logging.getLogger("pianalytics.updater")
 
 REPO = "AaronMathew026/Pianalytics"
-LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+SUMS_URL = f"https://github.com/{REPO}/releases/latest/download/SHA256SUMS.txt"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 CHECK_EVERY_S = 6 * 3600
-FIRST_CHECK_AFTER_S = 15  # let the app open first
+FIRST_CHECK_AFTER_S = 5  # let the app open first
+RETRY_AFTER_S = (60, 5 * 60, 15 * 60, 3600)  # after a failed check: the network may not have been up yet
 SILENT_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]
 
 
@@ -67,21 +74,29 @@ def sums_for(text: str) -> dict[str, str]:
     return out
 
 
-def _request(url: str, accept: str | None = None):
-    headers = {"User-Agent": "Pianalytics-updater"}
-    if accept:
-        headers["Accept"] = accept
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+def latest_installer(sums: dict[str, str]) -> str | None:
+    """The newest version that the list has a Windows installer for."""
+    found = [m.group(1) for name in sums if (m := re.fullmatch(r"Pianalytics-(\d+(?:\.\d+){1,3})-windows-x64-setup\.exe", name))]
+    return max(found, key=parse_version, default=None)
 
 
-def http_get(url: str, dest: Path | None = None, accept: str | None = None) -> bytes | None:
+def download_url(version: str) -> str:
+    return f"https://github.com/{REPO}/releases/download/v{version}/{installer_name(version)}"
+
+
+def http_get(url: str, dest: Path | None = None, progress: Callable[[float], None] | None = None) -> bytes | None:
     """GET a URL: its bytes, or (with ``dest``) streamed into that file."""
-    with _request(url, accept) as r:
+    req = urllib.request.Request(url, headers={"User-Agent": "Pianalytics-updater", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=30, context=tls()) as r:
         if dest is None:
             return r.read()
+        size, got = int(r.headers.get("Content-Length") or 0), 0
         with open(dest, "wb") as f:
             while chunk := r.read(1 << 16):
                 f.write(chunk)
+                got += len(chunk)
+                if progress and size:
+                    progress(got / size)
     return None
 
 
@@ -121,7 +136,7 @@ class Updater:
         self._checking = False
         frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
         # only the installed app updates itself: the portable zip has no uninstaller beside the exe
-        self.can_install = platform == "win32" and frozen and (self.exe_dir / "unins000.exe").exists()
+        self.can_install = platform == "win32" and frozen and any(self.exe_dir.glob("unins*.exe"))
         self.on_exit_request: Callable[[], None] | None = None  # set by the desktop shell: closes the window
         self.state = "idle"
         self.latest: str | None = None
@@ -172,29 +187,47 @@ class Updater:
                 setattr(self, k, v)
 
     # -- checking and downloading ---------------------------------------------------------------------------
-    def check(self) -> dict:
-        """Blocking: ask GitHub for the latest release and, when it is newer and this copy can install it, download
-        and verify its installer. Safe to call again: a verified installer is not fetched twice."""
+    def check_now(self, download: bool = False) -> dict:
+        """The person asks: check in the background, and say at once that it has begun (``status`` tells the rest)."""
+        with self._lock:
+            if self._checking or self.state in ("ready", "installing"):
+                busy = True
+            else:
+                busy, self.state, self.error = False, "checking", None
+        if not busy:
+            threading.Thread(target=self.check, args=(download,), name="pianalytics-update-check", daemon=True).start()
+        elif self.state == "ready":  # something newer still may be out: look, and keep this one meanwhile
+            threading.Thread(target=self.check, name="pianalytics-update-check", daemon=True).start()
+        return self.status()
+
+    def check(self, download: bool = False) -> dict:
+        """Blocking: read which version is the latest and, when it is newer and this copy can install it, download and
+        verify its installer (with updates switched off: only if ``download``). Safe to call again: a verified
+        installer is not fetched twice."""
         with self._lock:
             if self._checking or self.state == "installing":
                 return self._status()
             self._checking = True
+            self.error = None
             if self.state != "ready":  # a waiting update stays installable while the next check runs
-                self.state, self.error = "checking", None
+                self.state = "checking"
         try:
-            release = json.loads(self._fetch(LATEST_URL, accept="application/vnd.github+json"))
-            latest = (release.get("tag_name") or "").lstrip("v")
+            sums = sums_for(self._fetch(SUMS_URL).decode("utf-8", "replace"))
+            latest = latest_installer(sums)
+            if latest is None:
+                raise RuntimeError("the latest release has no Windows installer yet")
             self.checked_at = time.time()
             if not is_newer(latest, self.current):
-                self._set("up_to_date", latest=latest or self.latest, installer=None, sha256=None)
+                self._set("up_to_date", latest=latest, installer=None, sha256=None)
+                self._clear()
                 self._save()
                 return self.status()
             self.latest = latest
-            if not self.can_install or not self.auto():
+            if not self.can_install or not (download or self.auto()):
                 self._set("available")
                 self._save()
                 return self.status()
-            self._download(release, latest)  # returns at once if this installer is already here and verified
+            self._download(latest, sums[installer_name(latest)])  # returns at once if this installer is already here and verified
         except Exception as exc:  # network down, GitHub rate limit, a bad file: try again at the next check
             log.warning("update check failed: %s", exc)
             with self._lock:
@@ -207,25 +240,26 @@ class Updater:
         self._save()
         return self.status()
 
-    def _download(self, release: dict, version: str) -> None:
-        assets = {a.get("name"): a.get("browser_download_url") for a in release.get("assets") or []}
+    def _clear(self, keep: str = "") -> None:
+        """Remove earlier downloads."""
+        for old in self.dir.glob("Pianalytics-*"):
+            if old.name != keep:
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:  # still open: an installer that has only just finished
+                    pass
+
+    def _download(self, version: str, expected: str) -> None:
         name = installer_name(version)
-        if name not in assets or "SHA256SUMS.txt" not in assets:
-            raise RuntimeError(f"release {version} has no Windows installer with a checksum")
-        expected = sums_for(self._fetch(assets["SHA256SUMS.txt"]).decode("utf-8", "replace")).get(name)
-        if not expected:
-            raise RuntimeError(f"SHA256SUMS.txt does not list {name}")
         self.dir.mkdir(parents=True, exist_ok=True)
-        for old in self.dir.glob("Pianalytics-*"):  # earlier downloads
-            if old.name != name:
-                old.unlink(missing_ok=True)
+        self._clear(keep=name)
         target = self.dir / name
         if target.exists() and sha256_of(target) == expected:
             self._set("ready", installer=target, sha256=expected, progress=None)
             return
         self._set("downloading", progress=0.0)
         part = target.with_suffix(".part")
-        self._fetch(assets[name], dest=part)
+        self._fetch(download_url(version), dest=part, progress=lambda p: setattr(self, "progress", round(p, 3)))
         if sha256_of(part) != expected:
             part.unlink(missing_ok=True)
             raise RuntimeError("the downloaded installer does not match its checksum")
@@ -237,9 +271,10 @@ class Updater:
         def loop():
             if self._stop.wait(FIRST_CHECK_AFTER_S):
                 return
+            failed = 0
             while True:
-                self.check()
-                if self._stop.wait(CHECK_EVERY_S):
+                failed = failed + 1 if self.check()["error"] else 0
+                if self._stop.wait(RETRY_AFTER_S[min(failed, len(RETRY_AFTER_S)) - 1] if failed else CHECK_EVERY_S):
                     return
         threading.Thread(target=loop, name="pianalytics-updater", daemon=True).start()
 
@@ -275,5 +310,13 @@ class Updater:
 
 
 def _short(exc: Exception) -> str:
+    """What went wrong, for the person."""
+    reason = getattr(exc, "reason", None)
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"GitHub answered with an error ({exc.code})"
+    if isinstance(reason, ssl.SSLError):
+        return f"a secure connection to GitHub could not be made ({getattr(reason, 'verify_message', '') or reason.reason})"
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
+        return "GitHub could not be reached. Is this computer online?"
     text = str(exc) or type(exc).__name__
     return text if len(text) <= 160 else text[:159] + "…"

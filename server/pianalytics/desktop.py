@@ -81,6 +81,8 @@ def browser_command(url: str, profile: Path) -> list[str] | None:
     return [exe, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
             "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required",
             # the piano is heard at full speed behind other windows too
+            # when its window closes the browser ends, and with it this app: only then can an update be installed
+            "--disable-background-mode",
             "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--window-size=1280,860"]
 
 
@@ -229,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
         with connect(f"ws://127.0.0.1:{port}/ws/play", open_timeout=5) as ws:  # the live play socket
             ws.send(json.dumps({"type": "ping", "client": 1.0}))
             ok = ok and json.loads(ws.recv(timeout=5)).get("type") == "pong"
+        latest = updater.check()  # against the real GitHub: a build that cannot find updates would never get another
+        print(f"update check: {latest['state']}, latest {latest['latest']}, {latest['error'] or 'no error'}", flush=True)
+        ok = ok and (latest["error"] is None or bool(os.environ.get("PIANALYTICS_OFFLINE")))
         print("smoke test", "passed" if ok else "FAILED", flush=True)
         server.should_exit = True
         thread.join(10)

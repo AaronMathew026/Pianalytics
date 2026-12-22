@@ -1,4 +1,4 @@
-import { BookOpen, Check, ChevronDown, CircleCheck, Download, EllipsisVertical, Pencil, Play, Star, Trash2 } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, CircleCheck, Download, EllipsisVertical, Image, Pencil, Play, Star, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ClaudeInfo, type Generation, type GuideSection, type LessonPrefs, type SectionProgress, type TakeSummaryRow } from '../api';
 import { AiPlanTab, isBusy, ProgressLine } from '../course/AiPlan';
@@ -12,6 +12,7 @@ import { barsWord, lessonProgress, stepLabel, summaryText, type Step } from '../
 import { IN_APP } from '../platform';
 import { drillHref, learnHref, leaveTo, pieceHref, playHref, replaceRoute, type PieceTab } from '../router';
 import { attempt, BackButton, Difficulty, LoadError, Loading, Menu, Modal, SectionStrip, StepMark, toast, useLoad, usePoll } from '../ui';
+import { CoverArt, CoverEditor } from '../covers';
 import { DeletePiece, EditPiece } from './Library';
 
 /** One piece as a course: its sections in order, each with its lesson steps. */
@@ -57,6 +58,7 @@ function CoursePage({ course, reload, initialTab }: { course: Course; reload: ()
   const [tab, setTab] = useState<PieceTab>(initialTab ?? 'guide');
   const [ask, setAsk] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [covering, setCovering] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [modeOf, setModeOf] = useState<GuideSection | null>(null);
   function showTab(t: PieceTab) {
@@ -83,7 +85,10 @@ function CoursePage({ course, reload, initialTab }: { course: Course; reload: ()
   return (
     <div className="page">
       <BackButton fallback="#/library" fallbackLabel="Library" />
-      <div className="page-head">
+      <div className="page-head piece-head">
+        <button type="button" className="piece-thumb" onClick={() => setCovering(true)} aria-label="Change the cover" title="Change the cover">
+          <CoverArt piece={piece} />
+        </button>
         <div className="grow">
           <h1 dir="auto">{piece.title}</h1>
           <p>
@@ -120,6 +125,9 @@ function CoursePage({ course, reload, initialTab }: { course: Course; reload: ()
           <Menu label="More" icon={EllipsisVertical}>
             <button type="button" onClick={() => setEditing(true)}>
               <Pencil aria-hidden="true" /> Edit details
+            </button>
+            <button type="button" onClick={() => setCovering(true)}>
+              <Image aria-hidden="true" /> Change the cover
             </button>
             {!IN_APP && (
               <a href={`/api/pieces/${piece.id}/midi`} download>
@@ -206,6 +214,7 @@ function CoursePage({ course, reload, initialTab }: { course: Course; reload: ()
       </div>
       <FullCourseDialog open={ask} pieceId={piece.id} rebuild={generation.generator === 'model'} onClose={() => setAsk(false)} onQueued={() => (reload(), showTab('plan'))} />
       <ModeDialog open={modeOf !== null} pieceId={piece.id} section={modeOf} initial={modeFor(lesson, modeOf?.id ?? '')} onClose={() => setModeOf(null)} onSaved={reload} />
+      <CoverEditor piece={covering ? piece : null} onClose={() => setCovering(false)} />
       <EditPiece piece={editing ? piece : null} tags={[]} onClose={() => setEditing(false)} onSaved={reload} />
       <DeletePiece
         piece={deleting ? piece : null}
