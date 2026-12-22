@@ -2813,6 +2813,7 @@ input[type='color'] {
 /* short windows: the options are one row to scroll along, without their headings */
 @media (max-height: 560px) {
   .player-tools {
+    position: relative; /* holds the hidden headings, or they widen the page */
     flex-wrap: nowrap;
     align-items: center;
     gap: 16px;
