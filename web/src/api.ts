@@ -7,9 +7,21 @@ export interface LevelInfo {
   next_level_at: number;
   progress: number;
 }
+export interface Person {
+  name: string;
+  bio: string;
+  visible: boolean;
+  custom: { banner?: string } & Record<string, unknown>;
+  updated_at: number;
+  /** SHA-256 of the pictures, or null: a cache key for /api/profile/avatar and /banner */
+  avatar: string | null;
+  banner: string | null;
+}
 export interface Profile {
+  person: Person;
   lifetime_score: number;
   takes: number;
+  seconds: number;
   level: LevelInfo;
   streak: { current: number; best: number; last_day: string | null };
   created_at: string;
@@ -37,6 +49,9 @@ export interface Piece {
   bpm: number | null;
   imported_at: string;
   last_played_at: string | null;
+  composer: string;
+  tags: string[];
+  favourite: boolean;
 }
 export type SectionStatus = 'locked' | 'learning' | 'mastered' | 'retained';
 export interface SectionProgress {
@@ -141,6 +156,8 @@ export interface LibraryEntry {
   piece: Piece;
   sections: SectionProgress[];
   counts: Record<SectionStatus, number>;
+  /** where to carry on: the same rule on every screen */
+  next_section: string | null;
   generation: Generation;
 }
 export interface Home {
@@ -149,6 +166,147 @@ export interface Home {
   recent: LibraryEntry[];
   pieces: number;
   reviews_due: number;
+  reviews: Review[];
+  goal: Goal;
+  days: Day[];
+  today: string;
+  /** the session plan of the piece played last; null before anything has been played */
+  plan: SessionPlan | null;
+}
+export interface Goal {
+  kind: 'minutes' | 'xp';
+  target: number;
+  done: number;
+}
+export interface Day {
+  day: string;
+  xp: number;
+  seconds: number;
+  sessions: number;
+}
+export interface Review {
+  piece_id: string;
+  piece_title: string;
+  section_id: string;
+  section_title: string;
+  first_bar: number;
+  last_bar: number;
+  due_on: string;
+  review_number: number;
+  lapses: number;
+}
+export interface PlanStep {
+  kind: 'retrieval' | 'review' | 'drill' | 'run';
+  title: string;
+  first_bar: number;
+  last_bar: number;
+  tempo_percent: number;
+  hands: 'L' | 'R' | 'both';
+  section_id: string | null;
+  why: string;
+}
+export interface SessionPlan {
+  current_section: string | null;
+  steps: PlanStep[];
+  message: string | null;
+}
+/** Notes for a small picture: [start, end, pitch, 1 for the right hand] in seconds. */
+export interface Roll {
+  duration: number;
+  notes: [number, number, number, 0 | 1][];
+}
+/** A piece that comes with the app. */
+export interface Starter {
+  id: string;
+  title: string;
+  composer: string;
+  level: number;
+  about: string;
+  key: string;
+  bars: number;
+  piece_id: string | null;
+}
+export type DrillKind = 'sight' | 'ear' | 'scales' | 'notes' | 'free';
+export interface Achievement {
+  id: string;
+  name: string;
+  how: string;
+  current: number;
+  target: number;
+  earned: boolean;
+}
+export interface Progress {
+  today: string;
+  profile: Profile;
+  goal: Goal;
+  days: Day[];
+  accuracy: { day: string; accuracy: number; timing: number; takes: number }[];
+  hardest: { piece_id: string; piece_title: string; bar: number; accuracy: number; attempts: number }[];
+  skills: Record<DrillKind, { sessions: number; correct: number; total: number; seconds: number; last: string | null }>;
+  reviews: Review[];
+  achievements: Achievement[];
+  totals: { sections: number; pieces: number; clean: number };
+}
+export interface Recap {
+  week_start: string;
+  week_end: string;
+  attempts: number;
+  practice_days: string[];
+  hardest_bars: { bar: number; accuracy: number; attempts: number; wrong: number; missed: number }[];
+  next_week: string[];
+  text: string;
+  voice: string;
+}
+export interface DrillResult {
+  xp: { total: number; parts: { reason: string; xp: number }[] };
+  goal: Goal;
+  level_before: number;
+  level_after: number;
+  streak: number;
+}
+
+// the account on a Pianalytics Server
+export interface CloudAccount {
+  username: string;
+  display_name: string;
+  used_bytes: number;
+  quota_bytes: number;
+}
+export interface CloudStatus {
+  signed_in: boolean;
+  server: string | null;
+  username: string | null;
+  account: CloudAccount | null;
+  last_sync: number | null;
+  syncing: boolean;
+  error: string | null;
+}
+export interface LeaderRow {
+  username: string;
+  display_name: string;
+  accent: string;
+  xp: number;
+  seconds: number;
+  days: number;
+  me: boolean;
+}
+export interface SharedPiece {
+  id: number;
+  sha256: string;
+  title: string;
+  composer: string;
+  note: string;
+  bars: number;
+  duration_s: number;
+  difficulty: number;
+  created_at: number;
+  downloads: number;
+  has_course: boolean;
+  username: string;
+  display_name: string;
+  mine: boolean;
+  likes: number;
+  liked: boolean;
 }
 
 export type Role = 'planner' | 'generator' | 'coach' | 'recap';
@@ -157,12 +315,31 @@ export interface RoleRouting {
   model: string;
   fallback: boolean;
 }
+export type Widget = 'plan' | 'goal' | 'week' | 'reviews' | 'recent';
 export interface Settings {
   routing: Record<Role, RoleRouting>;
   audio: { volume: number; reverb: number; play_target: boolean; play_input: boolean };
-  midi: { input_port: string | null; default_source: 'virtual' | 'simulator' | 'midi' };
+  midi: { input_port: string | null; default_source: 'virtual' | 'simulator' | 'midi'; latency_ms: number; min_velocity: number; debounce_ms: number; follow: boolean };
   updates: { auto: boolean };
-  theme: 'dark' | 'light';
+  appearance: {
+    surface: 'graphite' | 'warm' | 'ink' | 'midnight';
+    accent: string;
+    text_size: number;
+    density: 'comfortable' | 'compact';
+    motion: 'full' | 'calm' | 'off';
+    widgets: Widget[];
+  };
+  stage: {
+    right: string;
+    left: string;
+    names: 'off' | 'letters' | 'solfege';
+    key_names: boolean;
+    shape: 'rounded' | 'square' | 'pill';
+    lookahead: number;
+    beat_lines: boolean;
+  };
+  practice: { goal: 'minutes' | 'xp'; goal_amount: number; metronome: boolean; metronome_volume: number; count_in: number };
+  theme: 'dark' | 'light' | 'system';
   strictness: 'gentle' | 'standard' | 'strict';
 }
 export interface Thresholds {
@@ -181,6 +358,8 @@ export interface MidiPorts {
   available: boolean;
   ports: string[];
   error: string | null;
+  /** the port that looks like a piano, if one is connected */
+  suggested: string | null;
 }
 export interface UploadResult {
   piece: Piece;
@@ -204,6 +383,8 @@ export interface CourseModels {
 
 // score, guide and takes (Learn)
 export interface ScoreJson {
+  /** "C major", "F# minor" */
+  key: string;
   title: string;
   duration: number;
   initial_bpm: number;
@@ -275,8 +456,12 @@ export interface LessonState {
 }
 export interface TakeResult {
   type: 'result';
-  take_id: string;
-  summary: { note_accuracy: number; timing_error_beats: number; played_bpm: number; good: number; early: number; late: number; wrong: number; miss: number; expected: number };
+  /** null for the simulated pianist, whose takes are shown but not kept */
+  take_id: string | null;
+  demo?: boolean;
+  /** the last takes were all this many ms late (+) or early (-), and even: more likely the setup than the player */
+  steady_offset_ms: number | null;
+  summary: { note_accuracy: number; timing_error_beats: number; played_bpm: number; good: number; early: number; late: number; wrong: number; miss: number; expected: number; bias_ms: number | null; spread_ms: number | null; stopped_early?: boolean; bars: { bar: number; expected: number; accuracy: number; wrong_hands: Record<string, number>; miss_hands: Record<string, number> }[] };
   feedback: { diagnosis: string; drill: string; focus_bar: number | null; hint_level: number; hint: string | null; clean: boolean; demo: { first_bar: number; last_bar: number; tempo_percent: number; hands: ('L' | 'R')[] } | null } | null;
   progress: { clean: boolean; gate: string[]; events: string[]; gated_run: boolean; section_id: string | null };
   reward: { score: number; xp: { total: number; parts: { reason: string; xp: number }[] }; level_before: number; level_after: number; streak: number };
@@ -309,21 +494,35 @@ export interface TakeRecord extends TakeSummaryRow {
   judgements: { verdict: JudgedVerdict; pitch: number; time: number; expected_id: number | null; hand: 'L' | 'R' | null }[];
 }
 
+/** The server's own words; for a rejected form, the first field's. */
+function reason(status: number, detail: unknown): string {
+  if (typeof detail === 'string' && detail && !detail.startsWith('<')) return detail;
+  const first = Array.isArray(detail) ? (detail[0] as { msg?: string; loc?: unknown[] }) : null;
+  return first?.msg ? `${first.loc?.at(-1) ?? ''}: ${first.msg}`.replace(/^: /, '') : `the app answered with an error (${status})`;
+}
 export class ApiError extends Error {
   constructor(
     public status: number,
     public detail: unknown,
   ) {
-    super(typeof detail === 'string' ? detail : `request failed (${status})`);
+    super(reason(status, detail));
   }
 }
 
+export const NOT_ANSWERING = 'Pianalytics is not answering';
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, init);
+  let r: Response;
+  try {
+    r = await fetch(path, init);
+  } catch {
+    throw new ApiError(0, NOT_ANSWERING);
+  }
   const body = r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text();
   if (!r.ok) throw new ApiError(r.status, typeof body === 'object' && body && 'detail' in body ? body.detail : body);
   return body as T;
 }
+
+const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 /** Deep-partial update for PATCH /api/settings. */
 export type SettingsPatch = { [K in keyof Settings]?: Settings[K] extends object ? Partial<{ [J in keyof Settings[K]]: Partial<Settings[K][J]> | Settings[K][J] }> : Settings[K] };
@@ -333,7 +532,32 @@ export const api = {
   library: () => request<{ pieces: LibraryEntry[] }>('/api/library'),
   settings: () => request<SettingsPayload>('/api/settings'),
   patchSettings: (patch: SettingsPatch) =>
-    request<SettingsPayload>('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),
+    request<SettingsPayload>('/api/settings', { method: 'PATCH', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),
+  roll: (id: string, first = 1, last = 0) => request<Roll>(`/api/pieces/${encodeURIComponent(id)}/roll?first=${first}&last=${last}`),
+  starters: () => request<{ starters: Starter[] }>('/api/starters'),
+  addStarter: (id: string) => request<{ piece: Piece; created: boolean }>(`/api/starters/${id}`, { method: 'POST' }),
+  profile: () => request<Profile>('/api/profile'),
+  patchProfile: (p: Partial<Pick<Person, 'name' | 'bio' | 'visible' | 'custom'>>) => request<Profile>('/api/profile', json('PATCH', p)),
+  setImage: (kind: 'avatar' | 'banner', image: Blob) => request<Person>(`/api/profile/${kind}`, { method: 'PUT', body: image }),
+  removeImage: (kind: 'avatar' | 'banner') => request<Person>(`/api/profile/${kind}`, { method: 'DELETE' }),
+  overall: () => request<Progress>('/api/progress'),
+  recap: (id: string) => request<Recap>(`/api/pieces/${encodeURIComponent(id)}/recap?voice=true`),
+  drill: (d: { kind: DrillKind; seconds: number; correct?: number; total?: number; label?: string; piece_id?: string }) => request<DrillResult>('/api/activity', json('POST', d)),
+  patchPiece: (id: string, p: Partial<Pick<Piece, 'title' | 'composer' | 'tags' | 'favourite'>>) => request<{ piece: Piece }>(`/api/pieces/${encodeURIComponent(id)}`, json('PATCH', p)),
+  saveRecording: (title: string, notes: { pitch: number; start: number; end: number; velocity: number }[]) => request<{ piece: Piece; created: boolean }>('/api/recordings', json('POST', { title, notes })),
+  cloud: {
+    status: () => request<CloudStatus>('/api/cloud'),
+    check: (server: string) => request<{ server: string; registration: boolean }>('/api/cloud/check', json('POST', { server })),
+    signIn: (body: { server: string; username: string; password: string; create: boolean }) => request<CloudStatus>('/api/cloud/sign-in', json('POST', body)),
+    signOut: () => request<CloudStatus>('/api/cloud/sign-out', { method: 'POST' }),
+    sync: () => request<CloudStatus & { received: number; sent: number }>('/api/cloud/sync', { method: 'POST' }),
+    leaderboard: (period: 'week' | 'month' | 'all') => request<{ people: LeaderRow[] }>(`/api/cloud/leaderboard?period=${period}`),
+    shared: (q: string) => request<{ pieces: SharedPiece[] }>(`/api/cloud/shared?q=${encodeURIComponent(q)}`),
+    add: (id: number) => request<{ piece: Piece; created: boolean }>(`/api/cloud/shared/${id}/add`, { method: 'POST' }),
+    share: (pieceId: string, body: { note: string; difficulty: number; include_course: boolean }) => request<{ id: number }>(`/api/cloud/shared/piece/${encodeURIComponent(pieceId)}`, json('PUT', body)),
+    unshare: (id: number) => request<void>(`/api/cloud/shared/${id}`, { method: 'DELETE' }),
+    like: (id: number, on: boolean) => request<void>(`/api/cloud/shared/${id}/like`, { method: on ? 'PUT' : 'DELETE' }),
+  },
   midiPorts: () => request<MidiPorts>('/api/midi/ports'),
   upload: (file: File, build?: BuildChoice, models: CourseModels = {}) => {
     const form = new FormData();
@@ -342,7 +566,7 @@ export const api = {
     if (build) q.set('build', build);
     if (build === 'full' && models.plan) q.set('plan_model', models.plan);
     if (build === 'full' && models.generate) q.set('generate_model', models.generate);
-    return request<UploadResult>(`/api/pieces${q.size ? `?${q}` : ''}`, { method: 'POST', body: form });
+    return request<UploadResult>(`/api/pieces${String(q) && `?${q}`}`, { method: 'POST', body: form });
   },
   claude: () => request<ClaudeInfo>('/api/claude'),
   app: () => request<AppInfo>('/api/app'),
@@ -364,7 +588,7 @@ export const api = {
   lessonProgress: (id: string, body: { section_id: string; at?: string; done?: string[]; reset?: boolean }) =>
     request<LessonState>(`/api/pieces/${encodeURIComponent(id)}/lesson/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   piece: (id: string) => request<{ piece: Piece }>(`/api/pieces/${encodeURIComponent(id)}`),
-  progress: (id: string) => request<{ sections: SectionProgress[]; counts: Record<SectionStatus, number>; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/progress`),
+  progress: (id: string) => request<{ sections: SectionProgress[]; counts: Record<SectionStatus, number>; next_section: string | null; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/progress`),
   deletePiece: (id: string) => request<{ deleted: string }>(`/api/pieces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   score: (id: string) => request<ScoreJson>(`/api/pieces/${encodeURIComponent(id)}/score`),
   guide: (id: string) => request<{ guide: GuideJson; generation: Generation }>(`/api/pieces/${encodeURIComponent(id)}/guide`),

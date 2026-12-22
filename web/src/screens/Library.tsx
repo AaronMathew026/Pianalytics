@@ -1,120 +1,311 @@
-import { useRef, useState, type DragEvent } from 'react';
-import { api, type LibraryEntry } from '../api';
+import { Download, EllipsisVertical, FileMusic, Music, Pencil, Play, Search, Star, Trash2, Upload } from 'lucide-react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
+import { api, type LibraryEntry, type Piece } from '../api';
 import { ProgressLine } from '../course/AiPlan';
-import { UploadDialog } from '../course/UploadDialog';
-import { fmtDuration, fmtRelativeDay, generationLabel, nextSection } from '../format';
-import { learnHref, pieceHref, playHref } from '../router';
-import { BackButton, Empty, LoadError, SectionStrip, useLoad, usePoll } from '../ui';
+import { addFiles, useFilesAdded } from '../course/AddFiles';
+import { fmtDuration, fmtRelativeDay, generationLabel, plural } from '../format';
+import { nextOf, reviewDue } from '../learn/course';
+import { IN_APP, TOUCH } from '../platform';
+import { PianoRoll } from '../roll';
+import { learnHref, navigate, pieceHref, playHref } from '../router';
+import { attempt, Confirm, Empty, LoadError, Loading, Menu, Modal, PageHead, SectionStrip, toast, useLoad, usePoll } from '../ui';
+import { StarterList } from './Home';
+
+type Sort = 'recent' | 'title' | 'added' | 'progress';
+const SORTS: Record<Sort, string> = { recent: 'Last played', title: 'Title', added: 'Newest', progress: 'Progress' };
+const mastered = (e: LibraryEntry) => (e.counts.mastered + e.counts.retained) / Math.max(1, e.sections.length);
+const ORDER: Record<Sort, (a: LibraryEntry, b: LibraryEntry) => number> = {
+  recent: (a, b) => (b.piece.last_played_at ?? '').localeCompare(a.piece.last_played_at ?? '') || b.piece.imported_at.localeCompare(a.piece.imported_at),
+  title: (a, b) => a.piece.title.localeCompare(b.piece.title, undefined, { numeric: true, sensitivity: 'base' }),
+  added: (a, b) => b.piece.imported_at.localeCompare(a.piece.imported_at),
+  progress: (a, b) => mastered(b) - mastered(a),
+};
+const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export function LibraryScreen() {
   const { data, error, reload } = useLoad(api.library);
-  const [pending, setPending] = useState<File[] | null>(null);
-  const [dragging, setDragging] = useState(false);
+  useFilesAdded(reload);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<Sort>('recent');
+  const [filter, setFilter] = useState<string | null>(null); // 'star', 'due' or a tag
+  const [starters, setStarters] = useState(false);
+  const [editing, setEditing] = useState<Piece | null>(null);
+  const [deleting, setDeleting] = useState<Piece | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const generating = !!data?.pieces.some((p) => generationLabel(p.generation).busy);
-  usePoll(reload, 2000, generating); // quicker while a course is being written, so its progress moves
+  usePoll(reload, 2000, !!data?.pieces.some((p) => generationLabel(p.generation).busy)); // a course being written moves
 
-  // choosing files opens the dialog that asks how to write the course
-  function upload(files: FileList | null) {
-    if (!files?.length) return;
-    setPending(Array.from(files));
-    if (input.current) input.current.value = '';
-  }
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    upload(e.dataTransfer.files);
-  }
-
-  const uploadButton = (
-    <>
-      <input ref={input} type="file" accept=".mid,.midi,audio/midi" multiple hidden onChange={(e) => upload(e.target.files)} />
-      <button className="btn primary" onClick={() => input.current?.click()}>
-        Upload MIDI
-      </button>
-    </>
+  const q = useDeferredValue(plain(query.trim()));
+  const tags = useMemo(() => [...new Set(data?.pieces.flatMap((e) => e.piece.tags) ?? [])].sort(), [data]);
+  const due = data?.pieces.some((e) => e.sections.some((s) => reviewDue(s)));
+  const starred = data?.pieces.some((e) => e.piece.favourite);
+  const shown = useMemo(
+    () =>
+      (data?.pieces ?? [])
+        .filter(({ piece: p, sections }) => {
+          if (filter === 'star' && !p.favourite) return false;
+          if (filter === 'due' && !sections.some((s) => reviewDue(s))) return false;
+          if (filter?.startsWith('#') && !p.tags.includes(filter.slice(1))) return false;
+          return !q || plain([p.title, p.composer, p.key ?? '', ...p.tags].join(' ')).includes(q);
+        })
+        .sort(ORDER[sort]),
+    [data, q, sort, filter],
   );
 
+  async function star(p: Piece) {
+    if (await attempt(() => api.patchPiece(p.id, { favourite: !p.favourite }), 'Not saved')) reload();
+  }
+  async function remove(p: Piece) {
+    setDeleting(null);
+    if (await attempt(() => api.deletePiece(p.id), 'Not deleted')) {
+      toast(`Deleted ${p.title}`);
+      reload();
+    }
+  }
+
+  if (error && !data) return <div className="page"><LoadError error={error} retry={reload} /></div>;
+  if (!data) return <Loading />;
+  const chip = (id: string, label: string) => (
+    <button key={id} type="button" className="badge" aria-pressed={filter === id} onClick={() => setFilter(filter === id ? null : id)}>
+      {label}
+    </button>
+  );
   return (
-    <div className="page" onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
-      <BackButton fallback="#/" fallbackLabel="Home" />
-      <div className="page-head">
-        <div>
-          <div className="eyebrow">Library</div>
-          <h1>Your pieces</h1>
-          <p>Every upload becomes a course, kept with its progress. Drop MIDI files anywhere on this page.</p>
+    <div className="page">
+      <PageHead
+        title="Library"
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => setStarters(true)}>
+              <Music aria-hidden="true" /> Starter pieces
+            </button>
+            <button type="button" className="btn primary" onClick={() => input.current?.click()}>
+              <Upload aria-hidden="true" /> Add MIDI files
+            </button>
+          </>
+        }
+      >
+        {data.pieces.length > 0 && `${plural(data.pieces.length, 'piece')}. ${TOUCH ? '' : 'Drop MIDI files anywhere in the app to add them.'}`}
+      </PageHead>
+      <input ref={input} type="file" accept={IN_APP ? undefined : '.mid,.midi,.kar,audio/midi'} multiple hidden onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
+      {data.pieces.length > 1 && (
+        <div className="toolbar">
+          <div className="search">
+            <Search aria-hidden="true" />
+            <input className="input" type="search" placeholder="Title, composer, key or tag" aria-label="Search the library" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+          <select className="input" style={{ width: 'auto' }} aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+            {(Object.keys(SORTS) as Sort[]).map((s) => (
+              <option key={s} value={s}>
+                {SORTS[s]}
+              </option>
+            ))}
+          </select>
+          {(starred || due || tags.length > 0) && (
+            <div className="row wrap" style={{ flexBasis: '100%' }}>
+              {starred && chip('star', 'Favourites')}
+              {due && chip('due', 'Due for review')}
+              {tags.map((t) => chip(`#${t}`, t))}
+            </div>
+          )}
         </div>
-        {uploadButton}
-      </div>
-      {dragging && <div className="panel empty" style={{ borderStyle: 'dashed', borderColor: 'var(--brass)', marginBottom: 20 }}><h2>Drop to import</h2></div>}
-      {error && <LoadError error={error} retry={reload} />}
-      {data && data.pieces.length === 0 && (
-        <Empty title="No pieces yet" action={<button className="btn primary" onClick={() => input.current?.click()}>Upload a MIDI file</button>}>
-          Pianalytics reads the bars, hands, key and tempo, splits the piece into sections and builds a course you can learn a section at a
-          time. Files up to 8 MB.
-        </Empty>
       )}
-      <div className="grid">
-        {data?.pieces.map((e) => <PieceCard key={e.piece.id} entry={e} />)}
-      </div>
-      <UploadDialog files={pending} onClose={() => setPending(null)} onDone={reload} />
+      {data.pieces.length === 0 ? (
+        <Empty
+          icon={FileMusic}
+          title="No pieces yet"
+          action={
+            <div className="row wrap">
+              <button type="button" className="btn primary" onClick={() => setStarters(true)}>
+                Choose a starter piece
+              </button>
+              <button type="button" className="btn" onClick={() => input.current?.click()}>
+                Add MIDI files
+              </button>
+            </div>
+          }
+        >
+          Start with one of the twelve pieces that come with Pianalytics, or add a MIDI file of your own. Each one becomes a course you learn a section at a time.
+        </Empty>
+      ) : shown.length === 0 ? (
+        <Empty icon={Search} title="Nothing matches" action={<button type="button" className="btn" onClick={() => (setQuery(''), setFilter(null))}>Show everything</button>}>
+          {query ? `No piece here has “${query}” in its title, composer, key or tags.` : 'No piece has this label any more.'}
+        </Empty>
+      ) : (
+        <div className="pieces">
+          {shown.map((e) => (
+            <PieceCard key={e.piece.id} entry={e} onStar={() => void star(e.piece)} onEdit={() => setEditing(e.piece)} onDelete={() => setDeleting(e.piece)} />
+          ))}
+        </div>
+      )}
+      <Starters open={starters} onClose={() => setStarters(false)} />
+      <EditPiece piece={editing} tags={tags} onClose={() => setEditing(null)} onSaved={reload} />
+      <DeletePiece piece={deleting} onClose={() => setDeleting(null)} onConfirm={remove} />
     </div>
   );
 }
 
-function PieceCard({ entry }: { entry: LibraryEntry }) {
+function PieceCard({ entry, onStar, onEdit, onDelete }: { entry: LibraryEntry; onStar: () => void; onEdit: () => void; onDelete: () => void }) {
   const { piece, sections, counts, generation } = entry;
   const gen = generationLabel(generation);
-  const next = nextSection(sections);
+  const next = nextOf(entry);
   const done = counts.mastered + counts.retained;
-  const reviewsDue = sections.filter((s) => s.next_review && s.next_review <= new Date().toISOString().slice(0, 10)).length;
+  const due = sections.filter((s) => reviewDue(s)).length;
   return (
-    <article className="panel piece-card" aria-label={piece.title}>
-      <div className="pc-grid">
-        <div style={{ minWidth: 0 }}>
-          <h2 className="truncate">
+    <article className="piece-card" aria-label={piece.title}>
+      <a className="piece-art" href={pieceHref(piece.id)} tabIndex={-1} aria-hidden="true">
+        <PianoRoll piece={piece.id} />
+      </a>
+      <div className="piece-info">
+        <div>
+          <h2 className="truncate" dir="auto" title={piece.title}>
             <a href={pieceHref(piece.id)} className="plain-link">
               {piece.title}
             </a>
           </h2>
-          <div className="small muted" style={{ marginTop: 4 }}>
-            {piece.bars} bars · {piece.key ?? 'key unknown'} · {piece.bpm ? `${Math.round(piece.bpm)} bpm` : 'tempo unknown'} · {fmtDuration(piece.duration_s)} ·{' '}
-            {piece.notes.toLocaleString('en-GB')} notes
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-            <span className={`badge ${gen.tone === 'plain' ? '' : gen.tone}`} title={generation.error ?? undefined}>
-              {gen.busy && <span className="dot pulse" />}
-              {gen.text}
-            </span>
-            <span className="badge">{piece.last_played_at ? `Played ${fmtRelativeDay(piece.last_played_at)}` : 'Not played yet'}</span>
-            {reviewsDue > 0 && <span className="badge teal">{reviewsDue} review{reviewsDue === 1 ? '' : 's'} due</span>}
-          </div>
+          <p className="small muted truncate">
+            {[piece.composer, piece.key, plural(piece.bars, 'bar'), fmtDuration(piece.duration_s)].filter(Boolean).join(', ')}
+          </p>
         </div>
-        <div className="pc-actions">
-          <a className="btn" href={playHref(piece.id)} title="Play the piece with the falling notes">
-            <span aria-hidden="true">▶</span> Play
+        <SectionStrip sections={sections} />
+        <p className="small muted">
+          {done} of {plural(sections.length, 'section')} mastered{piece.last_played_at ? `, played ${fmtRelativeDay(piece.last_played_at)}` : ', not played yet'}
+        </p>
+        {(due > 0 || piece.tags.length > 0 || gen.failed) && (
+          <div className="row wrap">
+            {due > 0 && <span className="badge accent">{plural(due, 'review')} due</span>}
+            {gen.failed && <span className="badge bad" title={generation.error ?? undefined}>AI course failed</span>}
+            {piece.tags.map((t) => (
+              <span key={t} className="badge">
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
+        {gen.busy && (
+          <a className="plain-link" href={pieceHref(piece.id, 'plan')}>
+            <ProgressLine g={generation} />
           </a>
-          <a className="btn" href={pieceHref(piece.id)}>
-            Course
-          </a>
-          <a className="btn primary" href={learnHref(piece.id, next?.id)}>
-            {piece.last_played_at ? 'Continue' : 'Learn'}
-          </a>
-        </div>
+        )}
       </div>
-      <a className="pc-strip" href={pieceHref(piece.id)} aria-label={`${piece.title}: section map`}>
-        <SectionStrip sections={sections} tall />
-        <span className="small muted">
-          {done} of {sections.length} sections mastered · {counts.learning} learning · {counts.locked} not started
-        </span>
-      </a>
-      {gen.busy && (
-        <a className="pc-progress plain-link" href={pieceHref(piece.id, 'plan')} title="See the AI plan's progress">
-          <ProgressLine g={generation} />
+      <div className="piece-foot">
+        <a className="btn small" href={learnHref(piece.id, next?.id)}>
+          {due > 0 ? 'Review' : piece.last_played_at ? 'Continue' : 'Learn'}
         </a>
-      )}
-      {generation.status === 'failed' && generation.error && <p className="error-text" style={{ margin: '12px 0 0' }}>{generation.error}</p>}
+        <a className="btn small ghost" href={playHref(piece.id)}>
+          <Play aria-hidden="true" /> Listen
+        </a>
+        <span className="grow" />
+        <button type="button" className="btn ghost small icon star" aria-pressed={piece.favourite} aria-label={`Favourite: ${piece.title}`} onClick={onStar}>
+          <Star />
+        </button>
+        <Menu label={`More for ${piece.title}`} icon={EllipsisVertical}>
+          <button type="button" onClick={onEdit}>
+            <Pencil aria-hidden="true" /> Edit details
+          </button>
+          {!IN_APP && (
+            <a href={`/api/pieces/${piece.id}/midi`} download>
+              <Download aria-hidden="true" /> Download the MIDI file
+            </a>
+          )}
+          <button type="button" className="bad-text" onClick={onDelete}>
+            <Trash2 aria-hidden="true" /> Delete
+          </button>
+        </Menu>
+      </div>
     </article>
+  );
+}
+
+function Starters({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data } = useLoad(() => (open ? api.starters() : Promise.resolve(null)), [open]);
+  const [busy, setBusy] = useState<string | null>(null);
+  return (
+    <Modal open={open} onClose={onClose} title="Starter pieces" wide>
+      <p className="small muted">Traditional and public-domain music, easiest first, in our own arrangements.</p>
+      <StarterList
+        starters={data?.starters ?? []}
+        busy={busy}
+        action="Add"
+        onPick={async (s) => {
+          setBusy(s.id);
+          await attempt(async () => {
+            const { piece } = await api.addStarter(s.id);
+            onClose();
+            navigate(pieceHref(piece.id));
+          }, 'Not added');
+          setBusy(null);
+        }}
+      />
+    </Modal>
+  );
+}
+
+export function EditPiece({ piece, tags, onClose, onSaved }: { piece: Piece | null; tags: string[]; onClose: () => void; onSaved: () => void }) {
+  return (
+    <Modal open={piece !== null} onClose={onClose} title="Edit details">
+      {piece && <EditForm piece={piece} tags={tags} onClose={onClose} onSaved={onSaved} />}
+    </Modal>
+  );
+}
+
+function EditForm({ piece, tags, onClose, onSaved }: { piece: Piece; tags: string[]; onClose: () => void; onSaved: () => void }) {
+  const [title, setTitle] = useState(piece.title);
+  const [composer, setComposer] = useState(piece.composer);
+  const [labels, setLabels] = useState(piece.tags.join(', '));
+  const [busy, setBusy] = useState(false);
+  const current = labels.split(',').map((t) => t.trim()).filter(Boolean);
+  const unused = tags.filter((t) => !current.includes(t));
+  return (
+    <form
+      className="stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const ok = await attempt(() => api.patchPiece(piece.id, { title: title.trim(), composer: composer.trim(), tags: [...new Set(current)] }), 'Not saved');
+        setBusy(false);
+        if (ok) {
+          onSaved();
+          onClose();
+        }
+      }}
+    >
+      <label className="field">
+        <span>Title</span>
+        <input className="input" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+      </label>
+      <label className="field">
+        <span>Composer</span>
+        <input className="input" maxLength={120} value={composer} onChange={(e) => setComposer(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>Tags, separated by commas</span>
+        <input className="input" value={labels} placeholder="Exam, Christmas" onChange={(e) => setLabels(e.target.value)} />
+      </label>
+      {unused.length > 0 && (
+        <div className="row wrap">
+          {unused.slice(0, 12).map((t) => (
+            <button key={t} type="button" className="badge" onClick={() => setLabels([...current, t].join(', '))}>
+              Add {t}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="modal-actions">
+        <button type="button" className="btn ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="btn primary" disabled={busy || !title.trim()}>
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function DeletePiece({ piece, onClose, onConfirm }: { piece: Piece | null; onClose: () => void; onConfirm: (p: Piece) => void }) {
+  return (
+    <Confirm open={piece !== null} title="Delete this piece?" action="Delete" onClose={onClose} onConfirm={() => piece && onConfirm(piece)}>
+      {piece?.title} goes, with its course, takes and progress, here and on every device signed in to your account. The XP you earned stays. This cannot be undone.
+    </Confirm>
   );
 }

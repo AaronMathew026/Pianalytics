@@ -18,7 +18,7 @@ const run = (over: Partial<StepRun>): StepRun => ({
 
 describe('AI plan progress text', () => {
   it('says what the running step is doing', () => {
-    expect(phaseText(null, null)).toBe('Starting Claude Code…');
+    expect(phaseText(null, null)).toBe('Starting Claude Code');
     expect(phaseText(run({ phase: 'thinking' }), null)).toContain('thinking about the structure');
     expect(
       phaseText(

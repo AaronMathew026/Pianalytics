@@ -1,57 +1,133 @@
-/* "Conservatory at dusk": design tokens. Components use only these variables. */
-:root,
-[data-theme='dark'] {
-  --ink: #0f1115; /* page background */
-  --surface: #171a21; /* panels */
-  --surface-raised: #1d2129; /* hover, inputs */
-  --hairline: #2a2f3a; /* 1px rules and borders */
-  --text: #f2ede4; /* ivory */
-  --text-muted: rgba(242, 237, 228, 0.62);
-  --text-faint: rgba(242, 237, 228, 0.38);
-  --brass: #c9a24b; /* right hand, XP, primary actions */
-  --brass-soft: rgba(201, 162, 75, 0.16);
-  --brass-glow: rgba(201, 162, 75, 0.55);
-  --teal: #4e8a8c; /* left hand */
-  --teal-soft: rgba(78, 138, 140, 0.18);
-  --coral: #e2574c; /* errors, wrong notes */
-  --coral-soft: rgba(226, 87, 76, 0.14);
-  --sage: #7fa06f; /* success, mastered */
-  --sage-soft: rgba(127, 160, 111, 0.16);
-  --on-brass: #0f1115;
-
-  /* keyboard strip */
-  --ivory-key: #efe8da;
-  --ebony-key: #14161b;
+/* Design tokens. Components use only these variables.
+   Surfaces are neutral, in four tints; the accent, the two hands' colours and the text size are the person's own
+   and are set from prefs.ts. Spacing is on a 4px grid. One easing curve, three durations. */
+:root {
+  --accent: #d0a85c;
+  --on-accent: #141517;
+  --right: #d9a75a;
+  --left: #6f9fd8;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --text-scale: 1;
 
   --font-display: 'Cormorant Garamond', 'Garamond', 'Georgia', serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --radius: 10px;
-  --radius-small: 6px;
-  --shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 12px 32px rgba(0, 0, 0, 0.28);
-  --focus: 0 0 0 2px var(--ink), 0 0 0 4px var(--brass);
+  --radius: 14px;
+  --radius-small: 8px;
+  --row: 40px; /* controls */
+  --pad: 24px; /* panels */
+  --gap: 20px; /* between panels */
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --fast: 120ms;
+  --mid: 220ms;
+  --slow: 420ms;
+}
+
+[data-theme='dark'] {
+  --bg: #141517;
+  --surface: #1b1c1f;
+  --raised: #242529;
+  --text: #f1eee8;
+  --muted: #aaa7a1;
+  --faint: #8e8d88;
+  --line: rgba(241, 238, 232, 0.09);
+  --line-strong: rgba(241, 238, 232, 0.2);
+  --control: rgba(241, 238, 232, 0.38); /* outlines of fields and switches: 3 to 1 */
+  --bad: #ec7d70;
+  --good: #8db57d;
+  --info: #7fb0b4;
+  --shadow: none;
+  --lift: 0 16px 48px rgba(0, 0, 0, 0.45);
   color-scheme: dark;
+}
+[data-theme='dark'][data-surface='warm'] {
+  --bg: #171512;
+  --surface: #1f1c19;
+  --raised: #292521;
+}
+[data-theme='dark'][data-surface='ink'] {
+  --bg: #0f1115;
+  --surface: #171a21;
+  --raised: #1f232c;
+}
+[data-theme='dark'][data-surface='midnight'] {
+  --bg: #000000;
+  --surface: #0f1011;
+  --raised: #1a1b1d;
 }
 
 [data-theme='light'] {
-  --ink: #f4efe6;
-  --surface: #fbf8f2;
-  --surface-raised: #f1ebe0;
-  --hairline: #ddd4c4;
-  --text: #1b1d22;
-  --text-muted: rgba(27, 29, 34, 0.66);
-  --text-faint: rgba(27, 29, 34, 0.42);
-  --brass: #9a7426; /* darkened brass: 4.5:1 on the light surface */
-  --brass-soft: rgba(154, 116, 38, 0.13);
-  --brass-glow: rgba(154, 116, 38, 0.45);
-  --teal: #3a6f71;
-  --teal-soft: rgba(58, 111, 113, 0.14);
-  --coral: #c0413a;
-  --coral-soft: rgba(192, 65, 58, 0.1);
-  --sage: #557548;
-  --sage-soft: rgba(85, 117, 72, 0.14);
-  --on-brass: #fbf8f2;
-  --shadow: 0 1px 2px rgba(27, 29, 34, 0.05), 0 10px 28px rgba(27, 29, 34, 0.08);
-  --focus: 0 0 0 2px var(--ink), 0 0 0 4px var(--brass);
+  --bg: #f4f4f2;
+  --surface: #ffffff;
+  --raised: #ececea;
+  --text: #1a1b1e;
+  --muted: #5a5b60;
+  --faint: #65666b;
+  --line: rgba(26, 27, 30, 0.1);
+  --line-strong: rgba(26, 27, 30, 0.24);
+  --control: rgba(26, 27, 30, 0.49);
+  --bad: #a1342b;
+  --good: #406237;
+  --info: #2a6266;
+  --shadow: 0 1px 2px rgba(26, 27, 30, 0.05);
+  --lift: 0 16px 48px rgba(26, 27, 30, 0.18);
   color-scheme: light;
+}
+[data-theme='light'][data-surface='warm'] {
+  --bg: #f5f0e7;
+  --surface: #fdfaf4;
+  --raised: #ede6da;
+}
+[data-theme='light'][data-surface='ink'] {
+  --bg: #eff2f6;
+  --surface: #ffffff;
+  --raised: #e6eaf0;
+}
+[data-theme='light'][data-surface='midnight'] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --raised: #f0f0f0;
+}
+
+:root {
+  --bad-soft: color-mix(in srgb, var(--bad) 13%, transparent);
+  --good-soft: color-mix(in srgb, var(--good) 15%, transparent);
+  --info-soft: color-mix(in srgb, var(--info) 14%, transparent);
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+
+  /* the stage is always dark, whichever theme the page uses */
+  --stage: #0f1115;
+  --stage-bar: #17191e;
+  --stage-line: rgba(242, 237, 228, 0.1);
+  --stage-text: #f2ede4;
+  --stage-muted: rgba(242, 237, 228, 0.66);
+}
+
+/* a finger needs more room than a mouse, whatever the density */
+@media (pointer: coarse) {
+  :root,
+  [data-density='compact'] {
+    --row: 44px !important;
+  }
+}
+
+[data-density='compact'] {
+  --row: 34px;
+  --pad: 16px;
+  --gap: 12px;
+}
+[data-motion='calm'] {
+  --mid: 140ms;
+  --slow: 200ms;
+}
+
+:root {
+  --t-xs: calc(12px * var(--text-scale));
+  --t-sm: calc(13px * var(--text-scale));
+  --t-md: calc(15px * var(--text-scale));
+  --t-lg: calc(17px * var(--text-scale));
+  --t-xl: calc(22px * var(--text-scale));
+  --t-2xl: calc(30px * var(--text-scale));
+  --t-3xl: calc(40px * var(--text-scale));
 }

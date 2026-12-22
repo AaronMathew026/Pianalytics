@@ -1,6 +1,7 @@
 // Everything a course page or a lesson needs about one piece, loaded together, plus the rules both share.
 import { api, type GuideJson, type GuideSection, type LessonPrefs, type LessonState, type LibraryEntry, type ScoreJson, type SectionProgress, type SettingsPayload, type TakeSummaryRow } from '../api';
-import { buildSteps, DEFAULT_PREFS, lessonProgress, type HandsIn, type Step } from './steps';
+import { localDay } from '../format';
+import { buildSteps, DEFAULT_PREFS, type HandsIn, type Step } from './steps';
 
 export interface Course {
   entry: LibraryEntry;
@@ -61,24 +62,7 @@ export const offeredMode = (lesson: LessonState | null): LessonPrefs => lesson?.
 /** The mode a section is taught in: its own, else the one that would be offered. */
 export const modeFor = (lesson: LessonState | null, sectionId: string): LessonPrefs => sectionMode(lesson, sectionId) ?? offeredMode(lesson);
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
-export const reviewDue = (p: SectionProgress, today = todayIso()) => p.status === 'mastered' && !!p.next_review && p.next_review <= today;
+export const reviewDue = (p: SectionProgress, today = localDay()) => p.status === 'mastered' && !!p.next_review && p.next_review <= today;
 
-/**
- * The section to carry on with: a review that is due; else the lesson left part-way most recently; else the
- * first open section whose lesson is not finished; else the first section being learnt; else the first.
- */
-export function continueSection(sections: SectionProgress[], lesson: LessonState | null, stepsOf?: (id: string) => Step[]): SectionProgress | undefined {
-  const due = sections.find((s) => reviewDue(s));
-  if (due) return due;
-  const finished = (id: string) => {
-    const l = lesson?.sections[id];
-    if (!l) return false;
-    return stepsOf ? lessonProgress(stepsOf(id), l.done).finished : l.done.includes('done');
-  };
-  const started = sections
-    .filter((s) => lesson?.sections[s.id]?.updated_at && !finished(s.id) && s.status !== 'retained')
-    .sort((a, b) => (lesson!.sections[b.id].updated_at! > lesson!.sections[a.id].updated_at! ? 1 : -1));
-  if (started[0]) return started[0];
-  return sections.find((s) => s.status === 'learning' && !finished(s.id)) ?? sections.find((s) => s.status === 'learning') ?? sections[0];
-}
+/** The section to carry on with, as the server worked it out: the same on every screen. */
+export const nextOf = (e: Pick<LibraryEntry, 'sections' | 'next_section'>): SectionProgress | undefined => e.sections.find((s) => s.id === e.next_section) ?? e.sections[0];

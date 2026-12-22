@@ -34,8 +34,8 @@ describe('layout', () => {
     expect(tl.map((x) => [x.id, x.start, x.end])).toEqual([[0, 2, 4], [1, 6, 7]]);
     expect(toTimeline(notes, { hands: 'L' }).map((x) => x.id)).toEqual([2, 1]);
     expect(barsToTimeline([{ number: 3, start: 4, end: 6 }, { number: 4, start: 6, end: 8 }], { start: 4, tempoPercent: 50, leadIn: 2 })).toEqual([
-      { number: 3, time: 2 },
-      { number: 4, time: 6 },
+      { number: 3, time: 2, end: 6 },
+      { number: 4, time: 6, end: 10 },
     ]);
   });
 });

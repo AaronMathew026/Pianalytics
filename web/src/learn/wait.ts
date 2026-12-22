@@ -36,12 +36,21 @@ export class WaitSession {
   wrong = 0;
   private struck = new Set<number>();
   private missedFirstTry: boolean[];
+  private played: boolean[]; // chords the learner really played, rather than scrolled past
+  private movedOn = -Infinity;
+  /** wrong keys since the last right one */
+  stuck = 0;
 
   constructor(notes: TimelineNote[]) {
     this.groups = groupChords(notes);
     this.missedFirstTry = this.groups.map(() => false);
+    this.played = this.groups.map(() => false);
   }
 
+  /** Every chord was played, from first to last. */
+  get complete(): boolean {
+    return this.played.every(Boolean);
+  }
   get done(): boolean {
     return this.index >= this.groups.length;
   }
@@ -62,20 +71,24 @@ export class WaitSession {
     return this.groups.reduce((n, g) => n + g.notes.length, 0);
   }
 
-  noteOn(pitch: number): WaitVerdict {
+  /** ``at``: when, in milliseconds; without it any repeat of the previous chord is forgiven. */
+  noteOn(pitch: number, at?: number): WaitVerdict {
     const g = this.current;
     if (!g) return { kind: 'ignored' };
     if (g.pitches.has(pitch)) {
       if (this.struck.has(pitch)) return { kind: 'ignored' };
       this.struck.add(pitch);
+      this.stuck = 0;
       if (this.struck.size < g.pitches.size) return { kind: 'hit', advanced: false };
-      this.index++;
+      this.played[this.index++] = true;
       this.struck.clear();
+      this.movedOn = at ?? Infinity;
       return { kind: 'hit', advanced: true };
     }
-    // the previous chord's key again (a repeated strike or a bounce) is not a mistake
-    if (this.index > 0 && this.groups[this.index - 1].pitches.has(pitch)) return { kind: 'ignored' };
+    // the previous chord's key again, straight after it (a repeated strike or a bounce), is not a mistake
+    if (this.index > 0 && (at === undefined || at - this.movedOn < 400) && this.groups[this.index - 1].pitches.has(pitch)) return { kind: 'ignored' };
     this.wrong++;
+    this.stuck++;
     this.missedFirstTry[this.index] = true;
     return { kind: 'wrong' };
   }
@@ -89,27 +102,29 @@ export class WaitSession {
   }
 
   /**
-   * Move the place in the music to the first chord at or after `time` (a scrub). Chords before it count as
-   * played; the ones from it onwards are to play again, first try included.
+   * Move the place in the music to the first chord at or after `time` (a scrub). Chords before it are
+   * passed over (they count only if they were really played); the ones from it onwards are to play again.
    */
   jumpTo(time: number) {
     let i = this.groups.findIndex((g) => g.time >= time - 0.02);
     if (i < 0) i = this.groups.length;
     this.index = i;
     this.struck.clear();
-    for (let k = i; k < this.groups.length; k++) this.missedFirstTry[k] = false;
+    for (let k = i; k < this.groups.length; k++) this.missedFirstTry[k] = this.played[k] = false;
   }
 
   restart() {
     this.index = 0;
     this.wrong = 0;
+    this.stuck = 0;
     this.struck.clear();
     this.missedFirstTry = this.groups.map(() => false);
+    this.played = this.groups.map(() => false);
   }
 
-  /** Chords right first time, out of all chords. */
+  /** Chords right first time, out of the chords played. */
   firstTry(): { clean: number; total: number } {
-    const total = this.groups.length;
-    return { clean: total - this.missedFirstTry.filter(Boolean).length, total };
+    const total = this.played.filter(Boolean).length;
+    return { clean: this.played.filter((p, i) => p && !this.missedFirstTry[i]).length, total };
   }
 }

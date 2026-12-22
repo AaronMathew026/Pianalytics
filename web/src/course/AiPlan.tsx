@@ -1,9 +1,12 @@
 // The course page's "AI plan" tab: how far a Full AI course has got while Claude Code writes it, and the plan
 // itself (plan.json) once step 1 is done. Also the one-line progress shown on Library cards.
-import { useEffect, useState } from 'react';
+import { Check, ListChecks, TriangleAlert, Wand2 } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, type CoursePlanJson, type CourseProgress, type Generation, type StepId, type StepRun } from '../api';
 import { IN_APP } from '../platform';
-import { Difficulty, Empty } from '../ui';
+import { barsWord } from '../learn/steps';
+import { plural } from '../format';
+import { Difficulty, Empty, LoadError } from '../ui';
 
 const STEP_NAME: Record<StepId, string> = {
   plan: 'Plan the course',
@@ -26,14 +29,14 @@ const pct = (f: number) => `${Math.round(f * 100)}%`;
 
 /** What the running step is doing, in one line. */
 export function phaseText(run: StepRun | null, p: CourseProgress | null): string {
-  if (!run) return p?.state === 'queued' ? 'Waiting for another course to finish first' : 'Starting Claude Code…';
+  if (!run) return p?.state === 'queued' ? 'Waiting for another course to finish first' : 'Starting Claude Code';
   const retry = run.attempt > 1 ? ' (second try, after its first answer failed the checks)' : '';
   const n = run.sections.length;
   const expected = Math.max(run.sections_expected, n);
   const last = run.sections[n - 1];
   switch (run.phase) {
     case 'waiting':
-      return `Starting Claude Code${retry}…`;
+      return `Starting Claude Code${retry}`;
     case 'thinking':
       return run.step === 'plan'
         ? `Claude is reading the notes and thinking about the structure${retry}`
@@ -57,8 +60,8 @@ export function ProgressLine({ g }: { g: Generation }) {
         <div className="progress-fill" style={{ width: pct(p?.fraction ?? 0.02) }} />
       </div>
       <span className="small muted">
-        {step ? `Step ${step === 'plan' ? 1 : 2} of 2 · ` : ''}
-        {phaseText(run, p)} · {pct(p?.fraction ?? 0)}
+        {step ? `Step ${step === 'plan' ? 1 : 2} of 2. ` : ''}
+        {phaseText(run, p)}, {pct(p?.fraction ?? 0)}
       </span>
     </div>
   );
@@ -136,12 +139,10 @@ function stepState(
   };
 }
 
-const MARK: Record<StepState, string> = {
-  waiting: '',
-  running: '',
-  done: '✓',
-  fallback: '♩',
-  failed: '!',
+const MARK: Partial<Record<StepState, ReactNode>> = {
+  done: <Check />,
+  fallback: <ListChecks />,
+  failed: <TriangleAlert />,
 };
 const STATE_TEXT: Record<StepState, string> = {
   waiting: 'Waiting',
@@ -157,7 +158,7 @@ function StepRow({ id, n, g }: { id: StepId; n: number; g: Generation }) {
   const facts = [
     STATE_TEXT[s.state],
     s.model,
-    s.sections != null ? `${s.sections} sections` : null,
+    s.sections != null ? plural(s.sections, 'section') : null,
     s.elapsed != null ? fmtSeconds(s.elapsed) : null,
     s.cost != null ? fmtCost(s.cost) : null,
   ].filter(Boolean);
@@ -171,7 +172,7 @@ function StepRow({ id, n, g }: { id: StepId; n: number; g: Generation }) {
           <b>
             Step {n}: {STEP_NAME[id]}
           </b>
-          <span className="small muted">{facts.join(' · ')}</span>
+          <span className="small muted">{facts.join(', ')}</span>
         </div>
         <div className="small faint">{STEP_WHAT[id]}</div>
         {run && (
@@ -192,13 +193,13 @@ function StepRow({ id, n, g }: { id: StepId; n: number; g: Generation }) {
                 {run.sections.map((x, i) => (
                   <li key={x.id} className={i === run.sections.length - 1 && run.phase === 'writing' ? 'live' : 'done'}>
                     <span className="ai-sec-id">{x.id.slice(1)}</span>
-                    <span>{x.label ?? <span className="faint">…</span>}</span>
+                    <span>{x.label ?? <span className="faint">writing</span>}</span>
                   </li>
                 ))}
               </ol>
             )}
             <div className="small faint">
-              {run.chars > 0 ? `${run.chars.toLocaleString('en-GB')} characters written · ` : ''}
+              {run.chars > 0 ? `${run.chars.toLocaleString('en-GB')} characters written, ` : ''}
               {fmtSeconds(run.elapsed_s)} so far
             </div>
           </>
@@ -213,7 +214,7 @@ function ProgressCard({ g }: { g: Generation }) {
   const busy = isBusy(g);
   const fraction = busy ? (p?.fraction ?? 0) : p?.state === 'done' ? 1 : (p?.fraction ?? 0);
   let head: string;
-  if (busy) head = p?.state === 'queued' || g.status === 'pending' ? 'Queued' : `Building the Full AI course · ${pct(fraction)}`;
+  if (busy) head = p?.state === 'queued' || g.status === 'pending' ? 'Queued' : `Building the Full AI course, ${pct(fraction)}`;
   else if (p?.state === 'failed' || g.status === 'failed') head = 'The last build failed';
   else if (g.generator === 'model') head = 'Full AI course ready';
   else head = 'Rule-based plan';
@@ -240,7 +241,7 @@ function ProgressCard({ g }: { g: Generation }) {
           You can keep practising with the current course: it is replaced only when the new one has passed its checks.
         </p>
       )}
-      {!busy && g.status === 'failed' && g.error && <p className="error-text">{g.error}</p>}
+      {!busy && g.status === 'failed' && g.error && <p className="bad-text">{g.error}</p>}
       <ol className="ai-steps">
         <StepRow id="plan" n={1} g={g} />
         <StepRow id="generate" n={2} g={g} />
@@ -268,7 +269,7 @@ function PlanView({ plan }: { plan: CoursePlanJson }) {
       <div className="panel-head">
         <h2>The plan</h2>
         <span className="small muted">
-          {byModel ? `by ${plan.generator.model ?? 'Claude'}` : 'rule-based'} · {plan.sections.length} sections
+          {byModel ? `By ${plan.generator.model ?? 'Claude'}` : 'Made by rules'}, {plural(plan.sections.length, 'section')}
         </span>
       </div>
       <p className="ai-overview">{plan.overview}</p>
@@ -278,7 +279,7 @@ function PlanView({ plan }: { plan: CoursePlanJson }) {
             <div className="plan-head">
               <span className="ai-sec-id">{s.id.slice(1)}</span>
               <b>{s.title}</b>
-              <span className="small muted">{s.first_bar === s.last_bar ? `bar ${s.first_bar}` : `bars ${s.first_bar}–${s.last_bar}`}</span>
+              <span className="small muted">{barsWord(s.first_bar, s.last_bar)}</span>
               <Difficulty n={s.difficulty} />
             </div>
             <p className="small muted">{s.rationale}</p>
@@ -288,11 +289,11 @@ function PlanView({ plan }: { plan: CoursePlanJson }) {
                   {f.replace(/_/g, ' ')}
                 </span>
               ))}
-              <span className="small faint">tempo ladder {s.tempo_ladder.join('% → ')}%</span>
+              <span className="small faint">tempo ladder {s.tempo_ladder.join('%, ')}%</span>
             </div>
             <div className="plan-cols">
               <div>
-                <div className="eyebrow">Drills</div>
+                <div className="small muted">Drills</div>
                 <ul>
                   {s.drill_outlines.map((d, i) => (
                     <li key={i} className="small">
@@ -302,11 +303,11 @@ function PlanView({ plan }: { plan: CoursePlanJson }) {
                 </ul>
               </div>
               <div>
-                <div className="eyebrow">Mini-sections</div>
+                <div className="small muted">Mini-sections</div>
                 <ul>
                   {s.chunks.map((c) => (
                     <li key={c.first_bar} className="small">
-                      <b>{c.first_bar === c.last_bar ? `Bar ${c.first_bar}` : `Bars ${c.first_bar}–${c.last_bar}`}</b> · {c.focus}
+                      <b>{barsWord(c.first_bar, c.last_bar)}</b>: {c.focus}
                     </li>
                   ))}
                 </ul>
@@ -322,24 +323,28 @@ function PlanView({ plan }: { plan: CoursePlanJson }) {
 /** The tab: progress while Claude Code works (the course page polls the status), then the plan. */
 export function AiPlanTab({ pieceId, generation: g, onBuild }: { pieceId: string; generation: Generation; onBuild: () => void }) {
   const [plan, setPlan] = useState<CoursePlanJson | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   // the plan, again whenever step 1 stores a new one
   const planStamp = `${g.plan?.updated_at ?? ''}|${g.plan?.status ?? ''}`;
   useEffect(() => {
     let live = true;
     api.coursePlan(pieceId).then(
-      (r) => live && setPlan(r.plan),
-      () => live && setPlan(null),
+      (r) => live && (setPlan(r.plan), setError(null)),
+      (e: Error) => live && setError(e.message),
     );
     return () => {
       live = false;
     };
-  }, [pieceId, planStamp]);
+  }, [pieceId, planStamp, tries]);
 
+  if (error) return <LoadError error={error} retry={() => setTries((n) => n + 1)} />;
   const busy = isBusy(g);
   const everBuilt = busy || g.progress || g.plan || g.generator === 'model' || g.status === 'failed';
   if (!everBuilt)
     return (
       <Empty
+        icon={Wand2}
         title="No AI plan yet"
         action={
           g.claude_available ? (

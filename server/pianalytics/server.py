@@ -108,7 +108,8 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
         sections = [{"id": s.id, "first_bar": s.first_bar, "last_bar": s.last_bar, "title": s.summary,
                      "difficulty": s.difficulty} | states[s.id].to_dict() for s in guide.sections]
         counts = {k: sum(1 for s in sections if s["status"] == k) for k in ("locked", "learning", "mastered", "retained")}
-        return {"sections": sections, "counts": counts, "generation": teacher.generation_status(piece_id)}
+        return {"sections": sections, "counts": counts, "next_section": teacher.next_section(piece_id, sections),
+                "generation": teacher.generation_status(piece_id)}
 
     # -- pieces ---------------------------------------------------------------------------------------------
     @app.post("/api/pieces", status_code=201)
@@ -243,8 +244,9 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
             raise _invalid(exc) from None
 
         def save():
-            state = set_section_mode(_lesson(piece_id), section_id, mode, now_iso())
-            store.save_lesson(piece_id, state.model_dump())
+            with teacher.lesson_lock:
+                state = set_section_mode(_lesson(piece_id), section_id, mode, now_iso())
+                store.save_lesson(piece_id, state.model_dump())
             return state.model_dump()
         return await run_in_threadpool(save)
 
@@ -272,8 +274,9 @@ def create_app(data_dir: Path | None = None, today: Callable[[], date] | None = 
             raise _invalid(exc) from None
 
         def save():
-            state = apply_progress(_lesson(piece_id), update, now_iso())
-            store.save_lesson(piece_id, state.model_dump())
+            with teacher.lesson_lock:
+                state = apply_progress(_lesson(piece_id), update, now_iso())
+                store.save_lesson(piece_id, state.model_dump())
             return state.model_dump()
         return await run_in_threadpool(save)
 

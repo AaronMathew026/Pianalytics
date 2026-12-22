@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { LessonPrefs } from '../api';
 import { PATHS } from '../learn/steps';
 import { Segmented } from '../ui';
@@ -5,6 +6,7 @@ import { Segmented } from '../ui';
 /** How to learn a piece: the path through each section, mini-section size, hands and tempo. */
 export function PathPicker({ value, onChange }: { value: LessonPrefs; onChange: (p: LessonPrefs) => void }) {
   const set = (patch: Partial<LessonPrefs>) => onChange({ ...value, ...patch });
+  const group = useId();
   const usesChunks = value.path !== 'section';
   const usesHands = value.path === 'guided' || value.path === 'notes';
   const usesTempo = value.path === 'guided' || value.path === 'chunks';
@@ -12,14 +14,15 @@ export function PathPicker({ value, onChange }: { value: LessonPrefs; onChange: 
     <div className="path-picker">
       <div className="choices four" role="radiogroup" aria-label="Learning path">
         {PATHS.map((p, i) => (
-          <button key={p.value} type="button" role="radio" aria-checked={value.path === p.value} className="choice" onClick={() => set({ path: p.value })}>
+          <label key={p.value} className="choice">
+            <input type="radio" className="sr-only" name={group} checked={value.path === p.value} onChange={() => set({ path: p.value })} />
             <span className="choice-head">
               <b>{p.label}</b>
-              {i === 0 && <span className="badge brass">Recommended</span>}
+              {i === 0 && <span className="badge accent">Recommended</span>}
             </span>
             <span className="small muted">{p.detail}</span>
             <PathDiagram path={p.value} />
-          </button>
+          </label>
         ))}
       </div>
       <div className="path-options">
@@ -99,5 +102,5 @@ export function describePrefs(p: LessonPrefs): string {
   if (p.path !== 'section') parts.push(p.chunk_bars ? `${p.chunk_bars}-bar mini-sections` : 'mini-sections from the course');
   if ((p.path === 'guided' || p.path === 'notes') && p.hands === 'separate') parts.push('hands separately first');
   if (p.path === 'guided' || p.path === 'chunks') parts.push(`mini-sections at ${p.tempo}%`);
-  return parts.join(' · ');
+  return parts.join(', ');
 }

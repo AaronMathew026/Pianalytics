@@ -58,6 +58,7 @@ class Teacher:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pianalytics-model")
         self._lock = threading.Lock()  # guards the job queue
         self._guide_lock = threading.RLock()  # first-guide creation: concurrent requests and the background job
+        self.lesson_lock = threading.RLock()  # a lesson is read, changed and written whole
         self._take_lock = threading.Lock()  # mastery and streak updates are read-modify-write
         self._offsets: deque[tuple[float, float]] = deque(maxlen=3)  # (bias, spread) of the latest takes on the piano
         self._queued: set[str] = set()
@@ -287,10 +288,28 @@ class Teacher:
             self.store.save_mastery(piece_id, states)
         return states
 
+    def next_section(self, piece_id: str, sections: list[dict]) -> str | None:
+        """Where to carry on, the same on every screen: a review that is due; else the lesson left part-way last;
+        else the first open section whose lesson is unfinished; else the first being learnt; else the first."""
+        lessons = load_state(self.store.lesson(piece_id)).sections
+        today = self.today().isoformat()
+
+        def finished(sid: str) -> bool:
+            return sid in lessons and "done" in lessons[sid].done
+
+        def started(sid: str) -> bool:
+            s = lessons.get(sid)
+            return s is not None and bool(set(s.done) - {"intro"} or s.at not in (None, "intro", "done"))
+        due = [s["id"] for s in sections if s["status"] == "mastered" and s.get("next_review") and s["next_review"] <= today]
+        part_way = sorted((s["id"] for s in sections if started(s["id"]) and not finished(s["id"]) and s["status"] not in ("mastered", "retained")),
+                          key=lambda sid: lessons[sid].updated_at or "", reverse=True)
+        learning = [s["id"] for s in sections if s["status"] == "learning"]
+        return next(iter(due + part_way + [sid for sid in learning if not finished(sid)] + learning + [s["id"] for s in sections]), None)
+
     def set_known(self, piece_id: str, section_id: str, known: bool) -> None:
         """Tick a section as already complete (it counts as finished and opens the next one), or untick it,
         which puts back the state it had. Sections finished by playing them cannot be ticked or unticked."""
-        with self._take_lock:
+        with self._take_lock, self.lesson_lock:
             guide = self.guide(piece_id, queue_model=False)
             states = self.states(piece_id, guide)
             i = next((k for k, st in enumerate(states) if st.section_id == section_id), None)

@@ -88,6 +88,7 @@ export interface ScoreBar {
   number: number;
   start: number;
   end: number;
+  numerator?: number;
 }
 export interface TimelineNote {
   id: number;
@@ -122,8 +123,27 @@ export function toTimeline(notes: ScoreNote[], o: PassageOpts = {}): TimelineNot
   return out;
 }
 
-export function barsToTimeline(bars: ScoreBar[], o: PassageOpts = {}): { number: number; time: number }[] {
+export function barsToTimeline(bars: ScoreBar[], o: PassageOpts = {}): { number: number; time: number; beats?: number; end: number }[] {
   const { start = 0, tempoPercent = 100, leadIn = 0, firstBar = 1, lastBar = Infinity } = o;
   const scale = 100 / tempoPercent;
-  return bars.filter((b) => b.number >= firstBar && b.number <= lastBar).map((b) => ({ number: b.number, time: leadIn + (b.start - start) * scale }));
+  return bars.filter((b) => b.number >= firstBar && b.number <= lastBar).map((b) => ({ number: b.number, time: leadIn + (b.start - start) * scale, beats: b.numerator, end: leadIn + (b.end - start) * scale }));
+}
+
+/** Every beat of the bars on the timeline, for the metronome. */
+export function beatsOf(bars: { time: number; beats?: number; end: number }[]): { time: number; accent: boolean }[] {
+  return bars.flatMap((b) => {
+    const n = b.beats ?? 4, len = b.end - b.time;
+    return Array.from({ length: n }, (_, k) => ({ time: b.time + (len * k) / n, accent: k === 0 }));
+  });
+}
+
+/** The count before a passage: whole bars of it where they are short enough, always at least a moment. */
+export function countInFor(bar: ScoreBar | undefined, tempoPercent: number, bars: number): { seconds: number; beats: number; beat: number; perBar: number } {
+  const perBar = bar?.numerator ?? 4;
+  const beat = (((bar ? bar.end - bar.start : 2) * 100) / tempoPercent) / perBar;
+  if (!bars || beat <= 0) return { seconds: 1.2, beats: 0, beat, perBar };
+  let beats = perBar * bars;
+  if (beats * beat > 8) beats = Math.max(2, Math.floor(8 / beat)); // a slow bar counted in full would be a long wait
+  while (beats * beat < 1.2) beats += perBar;
+  return { seconds: beats * beat, beats, beat, perBar };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LessonState, ScoreJson, SectionProgress } from '../api';
-import { continueSection, handsInFor, modeFor, offeredMode, sectionMode, sectionRung } from './course';
+import { handsInFor, modeFor, nextOf, offeredMode, sectionMode, sectionRung } from './course';
 import { DEFAULT_PREFS } from './steps';
 
 const sec = (id: string, status: SectionProgress['status'], extra: Partial<SectionProgress> = {}): SectionProgress => ({
@@ -8,16 +8,10 @@ const sec = (id: string, status: SectionProgress['status'], extra: Partial<Secti
 });
 
 describe('course rules', () => {
-  it('continues a due review first, then the lesson left part-way, then the first unfinished open section', () => {
-    const sections = [sec('s1', 'learning', { rung: 70 }), sec('s2', 'learning'), sec('s3', 'locked')];
-    const lesson: LessonState = { last_mode: null, sections: { s1: { mode: null, done: ['intro', 'done'], at: 'done', updated_at: '2026-12-18T10:00' } } };
-    expect(continueSection(sections, lesson)?.id).toBe('s2'); // s1's lesson is finished
-    lesson.sections.s2 = { mode: null, done: ['intro'], at: 'time:5-6', updated_at: '2026-12-18T11:00' };
-    lesson.sections.s1 = { mode: null, done: ['intro'], at: 'time:1-2', updated_at: '2026-12-18T09:00' };
-    expect(continueSection(sections, lesson)?.id).toBe('s2'); // the most recent part-way lesson
-    const withReview = [sec('s1', 'mastered', { next_review: '2000-01-01' }), ...sections.slice(1)];
-    expect(continueSection(withReview, lesson)?.id).toBe('s1');
-    expect(continueSection([sec('s1', 'learning')], null)?.id).toBe('s1');
+  it('continues where the server says, on every screen', () => {
+    const sections = [sec('s1', 'learning'), sec('s2', 'learning')];
+    expect(nextOf({ sections, next_section: 's2' })?.id).toBe('s2');
+    expect(nextOf({ sections: [], next_section: null })).toBeUndefined();
   });
 
   it('knows which hands play in a range of bars, and the tempo a section runs at', () => {

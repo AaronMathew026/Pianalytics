@@ -4,11 +4,11 @@
 //  - the virtual keyboard: the computer keys (A–; white, W E T Y U O P black, Z/X octave) or clicks on the
 //    drawn keys, read here and, during a take, sent to the server to be judged;
 //  - the simulated pianist: plays the notes for you (server-side in a take, here in note by note).
-import { IN_APP } from '../platform';
+import { TOUCH } from '../platform';
 import type { TakeResult } from '../api';
 
 export type Source = 'virtual' | 'simulator' | 'midi';
-export const SOURCE_LABEL: Record<Source, string> = { virtual: IN_APP ? 'On-screen keys' : 'Computer keyboard', midi: 'USB MIDI piano', simulator: 'Simulated pianist' };
+export const SOURCE_LABEL: Record<Source, string> = { virtual: TOUCH ? 'On-screen keys' : 'Computer keyboard', midi: 'USB MIDI piano', simulator: 'Simulated pianist' };
 
 export interface Judgement {
   type: 'judgement';
@@ -34,6 +34,11 @@ export interface SocketHandlers {
   judgement?: (m: Judgement) => void;
   noteOff?: (pitch: number) => void;
   result?: (m: TakeResult) => void;
+  /** a take that ended with nothing to judge: no key was pressed, or it was stopped before the music began */
+  discarded?: () => void;
+  /** the USB piano: there, gone, or being waited for */
+  midi?: (state: 'connected' | 'disconnected' | 'waiting', port?: string) => void;
+  pedal?: (down: boolean) => void;
   /** a take was paused at take time `time` */
   paused?: (time: number) => void;
   /** a paused take carries on from take time `time` (a second before where it stopped) */
@@ -48,6 +53,9 @@ export class PlaySocket {
   private opening: Promise<WebSocket> | null = null;
   handlers: SocketHandlers = {};
   private disposed = false;
+  private run = 0; // the take on screen; messages of any other take are dropped
+  private wanted: { source: Source; port: string | null } | null = null; // what to listen to again after a dropped connection
+  private retry = 0;
 
   private connect(): Promise<WebSocket> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
@@ -55,17 +63,22 @@ export class PlaySocket {
     this.opening = new Promise((resolve, reject) => {
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/play`);
       ws.onopen = () => {
-        this.ws = ws;
         this.opening = null;
+        if (this.disposed) return ws.close(); // left before the connection was made
+        this.ws = ws;
+        this.retry = 0;
         resolve(ws);
       };
       ws.onerror = () => {
         this.opening = null;
-        reject(new Error('could not reach the Pianalytics server'));
+        reject(new Error('Pianalytics is not answering'));
       };
       ws.onclose = () => {
+        this.opening = null;
         if (this.ws === ws) this.ws = null;
-        if (!this.disposed) this.handlers.closed?.();
+        if (this.disposed) return;
+        this.handlers.closed?.();
+        if (this.wanted) window.setTimeout(() => this.wanted && !this.disposed && this.listen(this.wanted.source, this.wanted.port), Math.min(8000, 500 * 2 ** this.retry++));
       };
       ws.onmessage = (e) => this.onMessage(JSON.parse(e.data));
     });
@@ -74,12 +87,13 @@ export class PlaySocket {
 
   private onMessage(m: { type: string } & Record<string, unknown>) {
     const h = this.handlers;
+    if (m.run !== undefined && m.run !== this.run) return; // a take that was left behind
     switch (m.type) {
       case 'input':
         h.input?.(m.kind as 'on' | 'off', m.pitch as number, m.velocity as number);
         break;
       case 'listening':
-        h.listening?.(m.source as Source, m.port as string | undefined);
+        h.listening?.(m.source as Source, (m.port as string | null) ?? undefined);
         break;
       case 'started':
         h.started?.(m as unknown as Started);
@@ -92,6 +106,15 @@ export class PlaySocket {
         break;
       case 'result':
         h.result?.(m as unknown as TakeResult);
+        break;
+      case 'discarded':
+        h.discarded?.();
+        break;
+      case 'midi':
+        h.midi?.(m.state as 'connected' | 'disconnected' | 'waiting', (m.port as string | null) ?? undefined);
+        break;
+      case 'pedal':
+        h.pedal?.(m.down as boolean);
         break;
       case 'paused':
         h.paused?.(m.time as number);
@@ -114,16 +137,24 @@ export class PlaySocket {
   }
 
   listen(source: Source, port: string | null) {
+    this.wanted = { source, port };
     void this.send({ type: 'listen', source, port });
   }
   unlisten() {
-    if (this.ws) void this.send({ type: 'unlisten' });
+    this.wanted = null;
+    if (this.ws || this.opening) void this.send({ type: 'unlisten' });
   }
   start(p: { piece_id: string; first_bar: number; last_bar: number; tempo_percent: number; hands: string; source: Source; port: string | null; lead_in: number; session_step: string }) {
-    void this.send({ type: 'start', ...p });
+    this.wanted = null;
+    void this.send({ type: 'start', ...p, run: ++this.run });
   }
   stop() {
-    if (this.ws) void this.send({ type: 'stop' });
+    void this.send({ type: 'stop' });
+  }
+  /** End the take without judging or keeping it: the learner left. */
+  cancel() {
+    this.run++;
+    if (this.ws || this.opening) void this.send({ type: 'cancel' });
   }
   /** Pause the running take: its clock stops and notes are ignored until resume. */
   pause() {
@@ -138,6 +169,7 @@ export class PlaySocket {
   }
   dispose() {
     this.disposed = true;
+    this.wanted = null;
     this.ws?.close();
     this.ws = null;
   }
@@ -149,6 +181,13 @@ const KEYMAP: Record<string, number> = {
   KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16, Quote: 17,
 };
 export const KEYS_SPAN = 17;
+
+/** The letter on the computer keyboard for each semitone above the C under A. */
+export const KEY_LETTER = Object.entries(KEYMAP).reduce<string[]>((a, [code, n]) => ((a[n] = code === 'Semicolon' ? ';' : code === 'Quote' ? "'" : code.slice(3)), a), []);
+
+/** Whether the keyboard belongs to what has the focus: a text field, a menu, a dialog. A slider or a tick box does not. */
+export const isTyping = (t: EventTarget | null) =>
+  !!document.querySelector('dialog[open]') || (t instanceof Element && !!t.closest('textarea, select, [contenteditable], input:not([type=range]):not([type=checkbox])'));
 
 /** The computer keyboard as a small piano. Off unless enabled. */
 export class ComputerKeys {
@@ -166,7 +205,7 @@ export class ComputerKeys {
 
   private down = (e: KeyboardEvent) => {
     if (!this.enabled || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    if ((e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable], dialog')) return;
+    if (isTyping(e.target)) return;
     if (e.code === 'KeyZ' || e.code === 'KeyX') {
       this.setOctave(this.octave + (e.code === 'KeyZ' ? -12 : 12));
       e.preventDefault();

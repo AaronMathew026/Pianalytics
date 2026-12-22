@@ -3,9 +3,10 @@
 Client -> server (JSON):
     {"type": "start", "piece_id", "first_bar", "last_bar", "tempo_percent", "hands",
      "source": "virtual" | "simulator" | "midi", "port"?: str, "lead_in"?: float, "seed"?: int,
-     "profile"?: "learner" | "perfect", "session_step"?: str}
+     "profile"?: "learner" | "perfect", "session_step"?: str, "run"?: int}   ("run" comes back on every message of the take)
     {"type": "note", "kind": "on" | "off", "pitch": int, "velocity": int}   (virtual keyboard)
     {"type": "stop"}
+    {"type": "cancel"}   (end the take without judging or keeping it)
     {"type": "pause"} / {"type": "resume"}   (a paused take ignores notes; it resumes a second before where it stopped)
     {"type": "listen", "source": "midi" | "virtual", "port"?: str}   (note-by-note learning: raw notes, no take)
     {"type": "unlisten"}
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import statistics
 import time
 from collections.abc import Callable
@@ -52,6 +54,7 @@ from .settings import Settings
 from .simulate import PerformerProfile, simulate_performance
 from .takes import Passage
 
+log = logging.getLogger(__name__)
 TICK_S = 0.005
 # Called once per finished take, in a worker thread: (piece_id, passage, take, meta) -> result fields.
 # It stores the take and must return its id as "take_id" (the teacher's after_take does both).
@@ -77,7 +80,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
         await ws.accept()
         loop = asyncio.get_running_loop()
         out: asyncio.Queue = asyncio.Queue()
-        cur: dict = {"session": None, "source": None, "ticker": None, "meta": None, "listener": None}
+        cur: dict = {"session": None, "source": None, "ticker": None, "meta": None, "listener": None, "run": None}
 
         async def sender():
             while True:
@@ -91,21 +94,26 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
 
         send_task = asyncio.create_task(sender())
 
+        def put(msg: dict) -> None:
+            """A message about the running take, marked with the client's number for it: a take left behind cannot be
+            taken for the next one."""
+            out.put_nowait(msg if cur["run"] is None else msg | {"run": cur["run"]})
+
         def sink(ev: NoteEvent) -> None:
             s = cur["session"]
             if s is None:
                 return
             for m in s.on_event(ev):
                 m["_t"] = ev.t
-                out.put_nowait(m)
+                put(m)
 
-        async def end_take() -> None:
+        async def end_take(keep: bool = True) -> None:
             s: LiveSession | None = cur["session"]
             if s is None or s.finished:
                 return
             now = time.perf_counter()
-            for m in s.tick(now):
-                out.put_nowait(m)
+            for m in s.tick(now) if keep else ():
+                put(m)
             take = s.finish(now)
             src, cur["source"] = cur["source"], None
             ticker, cur["ticker"] = cur["ticker"], None
@@ -114,15 +122,20 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if src is not None:
                 await run_in_threadpool(src.stop)
             meta = cur["meta"]
-            if not take["played"] or not take["summary"]["expected"]:  # nothing was played, or it ended before the first note: not a take
-                out.put_nowait({"type": "discarded", "stopped_early": take["stopped_early"], "source": meta["source"]})
+            if not keep or not take["played"] or not take["summary"]["expected"]:  # nothing was played, or it ended before the first note: not a take
+                put({"type": "discarded", "stopped_early": take["stopped_early"], "source": meta["source"]})
                 return
             latency = _latency_stats(s.latencies_ms)
             take["latency_ms"] = latency
             take["source"] = meta["source"]
             take["paused"] = s.was_paused
-            extra = await run_in_threadpool(finish_take, meta["piece_id"], s.passage, take, meta)
-            out.put_nowait({"type": "result", "summary": take["summary"], "latency_ms": latency, **extra})
+            try:
+                extra = await run_in_threadpool(finish_take, meta["piece_id"], s.passage, take, meta)
+            except Exception:  # e.g. the piece was deleted meanwhile, or the disk is full: say so, or the player waits for ever
+                log.exception("the take could not be saved")
+                put({"type": "error", "message": "the take could not be saved"})
+                return
+            put({"type": "result", "summary": take["summary"], "latency_ms": latency, **extra})
 
         async def ticker_loop():
             try:
@@ -133,7 +146,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                         return
                     now = time.perf_counter()
                     for m in s.tick(now):
-                        out.put_nowait(m)
+                        put(m)
                     if s.due(now):
                         await end_take()
                         return
@@ -146,7 +159,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             s = cur["session"]
             if state == "disconnected" and s is not None and not s.finished and (msg := s.pause(time.perf_counter())):
                 cur["meta"]["paused"] = True
-                out.put_nowait(msg)
+                put(msg)
 
         async def midi_source(req: dict, wait: bool) -> NoteSource:
             m = (await run_in_threadpool(settings)).midi
@@ -186,7 +199,8 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
         async def start_take(req: dict) -> None:
             await stop_listen()  # one owner of the MIDI port at a time
             if cur["session"] is not None and not cur["session"].finished:
-                await end_take()
+                await end_take(keep=False)
+            cur["run"] = req.get("run")
             piece_id = str(req.get("piece_id", ""))
             try:
                 score = await run_in_threadpool(scores, piece_id)
@@ -222,7 +236,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             try:
                 await run_in_threadpool(source.start, sink, loop)
             except Exception as exc:  # e.g. no MIDI device
-                out.put_nowait({"type": "error", "message": f"could not start {kind} input: {exc}"})
+                put({"type": "error", "message": f"could not start {kind} input: {exc}"})
                 return
             t0 = t0 if t0 is not None else time.perf_counter()
             cur.update(session=session, source=source, meta={"piece_id": piece_id, "source": kind,
@@ -232,7 +246,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if kind == "midi":
                 started["port"] = source.port_name
             started["starts_in"] = round(t0 - time.perf_counter(), 4)
-            out.put_nowait(started)
+            put(started)
             cur["ticker"] = asyncio.create_task(ticker_loop())
 
         try:
@@ -250,6 +264,8 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                     await start_take(req)
                 elif typ == "stop":
                     await end_take()
+                elif typ == "cancel":
+                    await end_take(keep=False)
                 elif typ in ("pause", "resume"):
                     s = cur["session"]
                     if s is None or s.finished:
@@ -266,7 +282,7 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                             src.resume(s.t0)
                     if msg:
                         cur["meta"]["paused"] = True
-                        out.put_nowait(msg)
+                        put(msg)
                 elif typ == "listen":
                     await start_listen(req)
                 elif typ == "unlisten":

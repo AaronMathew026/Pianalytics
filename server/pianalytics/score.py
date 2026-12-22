@@ -154,7 +154,7 @@ def parse_midi(source: str | os.PathLike | bytes | BinaryIO, title: str | None =
             mf = mido.MidiFile(os.fspath(source))
             title = title or os.path.splitext(os.path.basename(os.fspath(source)))[0]
     except (OSError, EOFError, ValueError, KeyError, IndexError) as exc:
-        raise MidiParseError(f"not a readable MIDI file: {exc}") from exc
+        raise MidiParseError(f"not a readable MIDI file: {exc}".rstrip(": ")) from exc
     if mf.type == 2:
         raise MidiParseError("MIDI type 2 (independent sequences) is not supported")
     tpb = mf.ticks_per_beat

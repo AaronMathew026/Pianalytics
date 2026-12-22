@@ -20,8 +20,8 @@ describe('lesson steps', () => {
     expect(steps.find((s) => s.id === 'time:9-10')!.tempo).toBe(50); // the chosen mini-section tempo
     expect(steps.find((s) => s.id === 'time:9-16')!.tempo).toBe(70); // the section's rung
     expect(steps[1].tip).toBe('thumb under');
-    expect(stepLabel(steps[1])).toBe('Bars 9–10 · note by note');
-    expect(stepLabel(steps[7])).toBe('Whole section · in time at 70%');
+    expect(stepLabel(steps[1])).toBe('Bars 9–10, note by note');
+    expect(stepLabel(steps[7])).toBe('Whole section, in time at 70%');
   });
 
   it('hands separately: right, left, then both, note by note', () => {

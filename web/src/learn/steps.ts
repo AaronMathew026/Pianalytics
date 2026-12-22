@@ -104,13 +104,13 @@ const HAND_WORD: Record<Hands, string> = { both: 'both hands', R: 'right hand', 
 export const handsWord = (h: Hands) => HAND_WORD[h];
 export const barsWord = (a: number, b: number) => (a === b ? `Bar ${a}` : `Bars ${a}–${b}`);
 
-/** Short label for the step list: "Bars 9–10 · note by note · right hand". */
+/** Short label for the step list: "Bars 9–10, note by note, right hand". */
 export function stepLabel(s: Step): string {
   if (s.kind === 'intro') return 'Introduction';
   if (s.kind === 'done') return 'Section complete';
   const where = s.whole ? `Whole section` : barsWord(s.firstBar, s.lastBar);
-  if (s.kind === 'notes') return `${where} · note by note${s.hands === 'both' ? '' : ` · ${HAND_WORD[s.hands]}`}`;
-  return `${where} · in time at ${s.tempo}%`;
+  if (s.kind === 'notes') return `${where}, note by note${s.hands === 'both' ? '' : `, ${HAND_WORD[s.hands]}`}`;
+  return `${where}, in time at ${s.tempo}%`;
 }
 
 /** Where to pick a lesson up: the saved step if it still exists, else the first step not yet done. */
@@ -129,3 +129,9 @@ export function lessonProgress(steps: Step[], done: string[]): { done: number; t
   const d = work.filter((s) => done.includes(s.id)).length;
   return { done: d, total: work.length, finished: done.includes('done') || (work.length > 0 && d === work.length) };
 }
+
+/** A section's summary without the bar numbers it often opens with: they are in the title beside it. */
+export const summaryText = (summary: string) => {
+  const s = summary.replace(/^Bars? \d+(?:\s*[-–]\s*\d+)?\s*[:,]\s*/i, '');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};

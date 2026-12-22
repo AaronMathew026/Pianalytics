@@ -24,7 +24,7 @@ from pydantic import ValidationError
 
 from .gamify import level_info, streak_from_days
 from .mastery import SectionState
-from .score import Score, parse_midi
+from .score import MidiParseError, Score, parse_midi
 from .settings import SECTIONS, Settings
 
 log = logging.getLogger(__name__)
@@ -328,9 +328,9 @@ class Store:
             return existing, False
         name = Path(filename or "piece.mid").name[:200]
         try:
-            score = parse_midi(data, title=title or Path(name).stem)
+            score = parse_midi(data, title=(title or Path(name).stem).strip() or "Untitled")
         except Exception as exc:  # MidiParseError, or mido's own errors on a corrupt file
-            raise PieceError(f"not a readable MIDI file: {exc}") from exc
+            raise PieceError(str(exc) if isinstance(exc, MidiParseError) and str(exc).rstrip(": ") else "not a readable MIDI file") from exc
         piece_id = sha[:16]
         with closing(self._connect()) as db, db:
             db.execute(

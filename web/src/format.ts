@@ -9,13 +9,15 @@ export function fmtDuration(seconds: number): string {
 }
 
 export function fmtPercent(x: number | null | undefined, digits = 0): string {
-  return x == null ? '–' : `${(x * 100).toFixed(digits)}%`;
+  // rounded down: 89.6% beside "you need 90%" must not read as 90%
+  const k = 10 ** digits;
+  return x == null ? '–' : `${(Math.floor(x * 100 * k + 1e-6) / k).toFixed(digits)}%`;
 }
 
 /** "today", "yesterday", "3 days ago", or the date for anything older than a week. */
 export function fmtRelativeDay(iso: string | null, today: Date = new Date()): string {
   if (!iso) return 'never';
-  const d = new Date(iso);
+  const d = asLocal(iso);
   const start = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
   const days = Math.round((start(today) - start(d)) / 86_400_000);
   if (days <= 0) return 'today';
@@ -24,29 +26,27 @@ export function fmtRelativeDay(iso: string | null, today: Date = new Date()): st
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
 
+/** Today on this device, as the server writes days: YYYY-MM-DD in local time. */
+export function localDay(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** A plain day ("2026-12-22") is that day here, not midnight in Greenwich. */
+export const asLocal = (iso: string) => new Date(/^\d{4}-\d\d-\d\d$/.test(iso) ? `${iso}T12:00:00` : iso);
+
+export const fmtDay = (iso: string) => asLocal(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
 export function weekdayInitial(isoDay: string): string {
   return new Date(`${isoDay}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'narrow' });
 }
 
 /** One line on where a course came from and what the background generation is doing. */
-export function generationLabel(g: Generation): { text: string; tone: 'brass' | 'sage' | 'coral' | 'plain'; busy: boolean } {
+export function generationLabel(g: Generation): { text: string; busy: boolean; failed: boolean } {
   const what = g.generator === 'model' ? 'Full AI course' : 'Quick guide';
-  if (g.status === 'pending' || g.status === 'running') {
-    const doing = g.status === 'pending' ? 'Full AI course queued' : g.step === 'plan' ? 'Planning the course (1 of 2)' : 'Writing the course (2 of 2)';
-    return { text: `${doing} · ${what.toLowerCase()} in use`, tone: 'brass', busy: true };
-  }
-  if (g.status === 'failed') return { text: `Full AI course failed · ${what.toLowerCase()} in use`, tone: 'coral', busy: false };
-  return { text: g.generator === 'model' ? `Full AI course · ${g.model ?? 'Claude'}` : 'Quick guide', tone: g.generator === 'model' ? 'sage' : 'plain', busy: false };
-}
-
-/** The section a learner should open next: the first one being learnt, else the first due review, else s1. */
-export function nextSection(sections: SectionProgress[], today = new Date()): SectionProgress | undefined {
-  const todayIso = today.toISOString().slice(0, 10);
-  return (
-    sections.find((s) => s.status === 'mastered' && s.next_review != null && s.next_review <= todayIso) ??
-    sections.find((s) => s.status === 'learning') ??
-    sections[0]
-  );
+  if (g.status === 'pending' || g.status === 'running')
+    return { text: g.status === 'pending' ? 'Full AI course queued' : g.step === 'plan' ? 'Planning the course, step 1 of 2' : 'Writing the course, step 2 of 2', busy: true, failed: false };
+  if (g.status === 'failed') return { text: `The Full AI course failed. ${what} in use`, busy: false, failed: true };
+  return { text: g.generator === 'model' ? `Full AI course by ${g.model ?? 'Claude'}` : 'Quick guide', busy: false, failed: false };
 }
 
 export const STATUS_LABEL: Record<SectionProgress['status'], string> = {
@@ -61,3 +61,15 @@ const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A'
 export function noteName(pitch: number): string {
   return `${NOTE_NAMES[((pitch % 12) + 12) % 12]}${Math.floor(pitch / 12) - 1}`;
 }
+
+const SOLFEGE = ['Do', 'Do♯', 'Re', 'Mi♭', 'Mi', 'Fa', 'Fa♯', 'Sol', 'La♭', 'La', 'Si♭', 'Si'];
+/** Fixed-do name, without the octave. */
+export const solfegeName = (pitch: number) => SOLFEGE[((pitch % 12) + 12) % 12];
+
+/** "25 min", "1 h 5 min". */
+export function fmtMinutes(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${fmtInt(n)} ${n === 1 ? one : many}`;

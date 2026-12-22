@@ -8,9 +8,17 @@ import { toast, usePoll } from './ui';
 
 const DISMISSED = 'pianalytics.update-dismissed';
 
+function readDismissed(): string | null {
+  try {
+    return localStorage.getItem(DISMISSED);
+  } catch {
+    return null;
+  }
+}
+
 export function UpdateBanner() {
   const [u, setU] = useState<UpdateStatus | null>(null);
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED));
+  const [dismissed, setDismissed] = useState(readDismissed);
   const [restarting, setRestarting] = useState(false);
   const refresh = () => api.app().then((a) => setU(a.update), () => undefined);
   useEffect(() => {
@@ -66,7 +74,11 @@ export function UpdateBanner() {
           type="button"
           className="btn ghost small"
           onClick={() => {
-            localStorage.setItem(DISMISSED, u.latest!);
+            try {
+              localStorage.setItem(DISMISSED, u.latest!);
+            } catch {
+              /* storage is blocked: it is asked again next time */
+            }
             setDismissed(u.latest!);
           }}
         >

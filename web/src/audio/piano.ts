@@ -19,6 +19,20 @@ const LAYER_ORDER = [8, 12, 4, 16];
 
 export type PianoStatus = { state: 'idle' | 'loading' | 'ready' | 'error'; loaded: number; total: number; error?: string };
 
+/** One sample, tried three times; null if it will not come. */
+async function sample(url: string): Promise<ArrayBuffer | null> {
+  for (let k = 0; k < 3; k++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return await r.arrayBuffer();
+    } catch {
+      /* try again */
+    }
+    await new Promise((f) => window.setTimeout(f, 300 * (k + 1)));
+  }
+  return null;
+}
+
 export class Piano {
   readonly ctx: AudioContext;
   private node: AudioWorkletNode;
@@ -64,16 +78,22 @@ export class Piano {
 
   /** Fetch and decode every sample (a few at a time, off the audio thread) and hand them to the worklet. */
   async load(): Promise<void> {
-    if (this.status.state !== 'idle') return;
+    if (this.status.state !== 'idle' && this.status.state !== 'error') return;
     try {
       const manifest: Manifest = await (await fetch(BASE + 'manifest.json')).json();
       const order = [...manifest.samples].sort((a, b) => LAYER_ORDER.indexOf(a.layer) - LAYER_ORDER.indexOf(b.layer) || a.midi - b.midi);
       this.setStatus({ state: 'loading', loaded: 0, total: order.length });
-      let next = 0;
+      let next = 0, failed = 0;
       const worker = async () => {
         while (next < order.length) {
           const s = order[next++];
-          const buf = await (await fetch(BASE + s.file)).arrayBuffer();
+          const buf = await sample(BASE + s.file);
+          if (!buf) {
+            // the notes around it stand in for one that would not load; without the first layer there is no piano
+            if (++failed > order.length / 4) throw new Error('the piano sounds could not be loaded');
+            this.setStatus({ ...this.status, total: this.status.total - 1, state: this.status.loaded >= this.status.total - 1 ? 'ready' : 'loading' });
+            continue;
+          }
           const audio = await this.ctx.decodeAudioData(buf); // resampled to the context's rate
           const f = audio.getChannelData(0);
           const data = new Int16Array(f.length);

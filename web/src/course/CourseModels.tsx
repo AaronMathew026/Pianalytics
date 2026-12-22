@@ -16,7 +16,7 @@ export function FullCourseSteps() {
         mini-sections it is learnt in, drill outlines and the tempo ladder.
       </li>
       <li>
-        <b>Generate.</b> From that plan it writes the full course: fingering, drills, an introduction to each section and a tip for every
+        <b>Write.</b> From that plan it writes the full course: fingering, drills, an introduction to each section and a tip for every
         mini-section.
       </li>
     </ol>
@@ -27,7 +27,7 @@ export function CourseModelFields({ value, onChange }: { value: Required<CourseM
   return (
     <div className="model-fields">
       <label className="field">
-        <span>Step 1 · Plan with</span>
+        <span>Step 1: plan with</span>
         <input
           className="input"
           list="model-suggestions"
@@ -38,7 +38,7 @@ export function CourseModelFields({ value, onChange }: { value: Required<CourseM
         />
       </label>
       <label className="field">
-        <span>Step 2 · Generate with</span>
+        <span>Step 2: write with</span>
         <input
           className="input"
           list="model-suggestions"

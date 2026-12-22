@@ -41,9 +41,9 @@ describe('note by note', () => {
     const w = new WaitSession(NOTES);
     w.skip();
     expect(w.index).toBe(1);
-    expect(w.firstTry()).toEqual({ clean: 2, total: 3 });
+    expect(w.firstTry()).toEqual({ clean: 0, total: 0 }); // shown, not played
     w.restart();
-    expect([w.index, w.wrong, w.firstTry().clean]).toEqual([0, 0, 3]);
+    expect([w.index, w.wrong, w.firstTry().total]).toEqual([0, 0, 0]);
   });
 
   it('scrubs to the chord at a time, back or forward, and un-finishes a finished passage', () => {
@@ -57,8 +57,8 @@ describe('note by note', () => {
     w.jumpTo(0); // back to the start: the passage is to play again
     expect(w.done).toBe(false);
     expect(w.index).toBe(0);
-    expect(w.firstTry()).toEqual({ clean: 3, total: 3 }); // first tries from here on are counted afresh
+    expect(w.firstTry()).toEqual({ clean: 0, total: 0 }); // first tries from here on are counted afresh
     w.jumpTo(9);
-    expect(w.done).toBe(true);
+    expect([w.done, w.complete]).toEqual([true, false]); // scrolled past, not played
   });
 });

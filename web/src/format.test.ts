@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Generation, SectionProgress } from './api';
-import { fmtDuration, fmtInt, fmtPercent, fmtRelativeDay, generationLabel, nextSection } from './format';
+import type { Generation } from './api';
+import { fmtDuration, fmtInt, fmtPercent, fmtRelativeDay, generationLabel } from './format';
 import { learnHref, parseRoute, pieceHref, playHref } from './router';
 
 const gen = (over: Partial<Generation>): Generation => ({
   status: 'done', generator: 'fallback', model: null, error: null, cost_usd: null, updated_at: null,
   model_role_enabled: false, step: null, routed_model: null, routed_plan_model: null, plan: null, queued: false, claude_available: false, progress: null, ...over,
-});
-const sec = (id: string, status: SectionProgress['status'], next_review: string | null = null): SectionProgress => ({
-  id, first_bar: 1, last_bar: 8, title: '', difficulty: 2, status, rung: 50, clean_days: [], mastered_on: null, next_review, lapses: 0,
 });
 
 describe('routes', () => {
@@ -23,7 +20,7 @@ describe('routes', () => {
     expect(parseRoute('#/learn/abc?section=s3&step=time:9-10')).toEqual({ screen: 'learn', piece: 'abc', section: 's3', step: 'time:9-10' });
     expect(parseRoute('#/learn/abc?section=s3')).toEqual({ screen: 'learn', piece: 'abc', section: 's3' });
     expect(parseRoute('#/learn')).toEqual({ screen: 'learn' });
-    expect(parseRoute('#/recap')).toEqual({ screen: 'recap' });
+    expect(parseRoute('#/recap')).toEqual({ screen: 'progress' }) // old links;
     expect(parseRoute('#/settings')).toEqual({ screen: 'settings' });
     expect(parseRoute('#/nowhere')).toEqual({ screen: 'home' });
   });
@@ -57,21 +54,11 @@ describe('formatting', () => {
 
 describe('generation status', () => {
   it('describes each state', () => {
-    expect(generationLabel(gen({}))).toEqual({ text: 'Quick guide', tone: 'plain', busy: false });
-    expect(generationLabel(gen({ generator: 'model', model: 'claude-opus-5-5' })).text).toBe('Full AI course · claude-opus-5-5');
+    expect(generationLabel(gen({}))).toEqual({ text: 'Quick guide', busy: false, failed: false });
+    expect(generationLabel(gen({ generator: 'model', model: 'claude-opus-5-5' })).text).toBe('Full AI course by claude-opus-5-5');
     const planning = generationLabel(gen({ status: 'running', step: 'plan', queued: true }));
-    expect(planning.busy && planning.text).toBe('Planning the course (1 of 2) · quick guide in use');
-    expect(generationLabel(gen({ status: 'running', step: 'generate', queued: true })).text.startsWith('Writing the course (2 of 2)')).toBe(true);
-    expect(generationLabel(gen({ status: 'failed', error: 'x' })).tone).toBe('coral');
-  });
-});
-
-describe('next section', () => {
-  it('prefers a due review, then the section being learnt', () => {
-    const today = new Date('2026-12-18T12:00:00Z');
-    expect(nextSection([sec('s1', 'mastered', '2026-12-20'), sec('s2', 'learning'), sec('s3', 'locked')], today)?.id).toBe('s2');
-    expect(nextSection([sec('s1', 'mastered', '2026-12-18'), sec('s2', 'learning')], today)?.id).toBe('s1');
-    expect(nextSection([sec('s1', 'locked')], today)?.id).toBe('s1');
-    expect(nextSection([], today)).toBeUndefined();
+    expect(planning.busy && planning.text).toBe('Planning the course, step 1 of 2');
+    expect(generationLabel(gen({ status: 'running', step: 'generate', queued: true })).text.startsWith('Writing the course, step 2 of 2')).toBe(true);
+    expect(generationLabel(gen({ status: 'failed', error: 'x' })).failed).toBe(true);
   });
 });
