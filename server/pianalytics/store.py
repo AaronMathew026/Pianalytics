@@ -695,7 +695,11 @@ class Store:
 
     def clear_cloud(self) -> None:
         with closing(self._connect()) as db, db:
-            db.execute("DELETE FROM cloud WHERE key != 'server'")
+            r = db.execute("SELECT value_json FROM cloud WHERE key = 'username'").fetchone()
+            if r is not None:  # whose practice this device holds, for the next sign-in to ask before it is mixed
+                db.execute("INSERT OR REPLACE INTO cloud (key, value_json) SELECT 'last', json_object('server', json(value_json), 'username', json(?))"
+                           " FROM cloud WHERE key = 'server'", (r[0],))
+            db.execute("DELETE FROM cloud WHERE key NOT IN ('server', 'last')")
             db.execute("DELETE FROM sync_state")
 
     # settings ---------------------------------------------------------------------------------------------

@@ -2,12 +2,13 @@ import { Download, EllipsisVertical, FileMusic, Music, Pencil, Play, Search, Sta
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { api, type LibraryEntry, type Piece } from '../api';
 import { ProgressLine } from '../course/AiPlan';
-import { addFiles, useFilesAdded } from '../course/AddFiles';
+import { addFiles } from '../course/AddFiles';
 import { fmtDuration, fmtRelativeDay, generationLabel, plural } from '../format';
+import { useDataChanged } from '../fresh';
 import { nextOf, reviewDue } from '../learn/course';
 import { IN_APP, TOUCH } from '../platform';
 import { PianoRoll } from '../roll';
-import { learnHref, navigate, pieceHref, playHref } from '../router';
+import { learnHref, navigate, pieceHref, playHref, useAddress } from '../router';
 import { attempt, Confirm, Empty, LoadError, Loading, Menu, Modal, PageHead, SectionStrip, toast, useLoad, usePoll } from '../ui';
 import { StarterList } from './Home';
 
@@ -24,10 +25,14 @@ const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').
 
 export function LibraryScreen() {
   const { data, error, reload } = useLoad(api.library);
-  useFilesAdded(reload);
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<Sort>('recent');
-  const [filter, setFilter] = useState<string | null>(null); // 'star', 'due' or a tag
+  useDataChanged(reload);
+  // kept in the address, so coming back from a piece finds the list as it was
+  const [view, setView] = useAddress({ q: '', sort: 'recent', show: '' });
+  const query = view.q, filter = view.show || null; // 'star', 'due' or a tag
+  const sort = (view.sort in SORTS ? view.sort : 'recent') as Sort;
+  const setQuery = (q: string) => setView({ q });
+  const setSort = (sort: Sort) => setView({ sort });
+  const setFilter = (show: string | null) => setView({ show: show ?? '' });
   const [starters, setStarters] = useState(false);
   const [editing, setEditing] = useState<Piece | null>(null);
   const [deleting, setDeleting] = useState<Piece | null>(null);
@@ -127,7 +132,7 @@ export function LibraryScreen() {
           Start with one of the twelve pieces that come with Pianalytics, or add a MIDI file of your own. Each one becomes a course you learn a section at a time.
         </Empty>
       ) : shown.length === 0 ? (
-        <Empty icon={Search} title="Nothing matches" action={<button type="button" className="btn" onClick={() => (setQuery(''), setFilter(null))}>Show everything</button>}>
+        <Empty icon={Search} title="Nothing matches" action={<button type="button" className="btn" onClick={() => setView({ q: '', show: '' })}>Show everything</button>}>
           {query ? `No piece here has “${query}” in its title, composer, key or tags.` : 'No piece has this label any more.'}
         </Empty>
       ) : (
@@ -253,6 +258,7 @@ function EditForm({ piece, tags, onClose, onSaved }: { piece: Piece; tags: strin
   const [composer, setComposer] = useState(piece.composer);
   const [labels, setLabels] = useState(piece.tags.join(', '));
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const current = labels.split(',').map((t) => t.trim()).filter(Boolean);
   const unused = tags.filter((t) => !current.includes(t));
   return (
@@ -261,6 +267,11 @@ function EditForm({ piece, tags, onClose, onSaved }: { piece: Piece; tags: strin
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
+        const long = current.find((t) => t.length > 40);
+        if (long || current.length > 20) {
+          setBusy(false);
+          return setError(long ? `“${long.slice(0, 24)}…” is too long for a tag: 40 letters at most` : 'A piece can have 20 tags at most');
+        }
         const ok = await attempt(() => api.patchPiece(piece.id, { title: title.trim(), composer: composer.trim(), tags: [...new Set(current)] }), 'Not saved');
         setBusy(false);
         if (ok) {
@@ -279,8 +290,13 @@ function EditForm({ piece, tags, onClose, onSaved }: { piece: Piece; tags: strin
       </label>
       <label className="field">
         <span>Tags, separated by commas</span>
-        <input className="input" value={labels} placeholder="Exam, Christmas" onChange={(e) => setLabels(e.target.value)} />
+        <input className="input" value={labels} placeholder="Exam, Christmas" onChange={(e) => (setLabels(e.target.value), setError(null))} />
       </label>
+      {error && (
+        <p className="bad-text small" role="alert">
+          {error}
+        </p>
+      )}
       {unused.length > 0 && (
         <div className="row wrap">
           {unused.slice(0, 12).map((t) => (

@@ -81,7 +81,7 @@ export function Calendar({ days, today }: { days: Day[]; today: string }) {
         </svg>
       )}
       {tip && (
-        <div className="tooltip" style={{ left: Math.max(70, Math.min(width - 70, tip.x)), top: tip.y }}>
+        <div className="tooltip" style={{ left: Math.max(70, Math.min(width - 70, tip.x)), top: tip.y, transform: tip.y < 36 ? 'translate(-50%, 22px)' : undefined }}>
           {tip.text}
         </div>
       )}

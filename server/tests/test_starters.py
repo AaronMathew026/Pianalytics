@@ -14,6 +14,9 @@ def test_every_starter_reads_as_written(s):
     assert len(score.bars) == s.to_dict()["bars"]
     for hand, lo, hi in (("R", 53, 84), ("L", 36, 67)):
         pitches = [n.pitch for n in score.notes if n.hand == hand]
+        if hand == "L" and s.id in ("hot-cross-buns", "ode-to-joy"):
+            assert not pitches  # the first two are for the right hand alone
+            continue
         assert pitches and lo <= min(pitches) and max(pitches) <= hi, (hand, min(pitches), max(pitches))
     # nobody can strike one key with both hands at once
     at = [(round(n.start, 3), n.pitch) for n in score.notes]
@@ -38,7 +41,7 @@ def test_the_roll(tmp_path):
     c = TestClient(create_app(tmp_path))
     pid = c.post("/api/starters/ode-to-joy").json()["piece"]["id"]
     roll = c.get(f"/api/pieces/{pid}/roll").json()
-    assert roll["notes"][0][2:] in ([64, 1], [48, 0]) and roll["duration"] == pytest.approx(16 * 4 * 0.6, abs=0.1)
+    assert roll["notes"][0][2:] == [64, 1] and roll["duration"] == pytest.approx(16 * 4 * 0.6, abs=0.1)
     some = c.get(f"/api/pieces/{pid}/roll?first=3&last=4").json()
     assert min(n[0] for n in some["notes"]) == 0 and len(some["notes"]) < len(roll["notes"])
     assert c.get("/api/pieces/nope/roll").status_code == 404

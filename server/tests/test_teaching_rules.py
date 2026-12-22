@@ -216,3 +216,13 @@ def test_weekly_recap(guide):
     assert any("1 more clean run" in g for g in r["next_week"])
     assert any("Reviews coming up: s1 on 2026-12-04" in g for g in r["next_week"])  # overdue review listed
     assert "Hardest bars: 10" in r["text"] and r["mastered"] == ["s1"]
+
+
+def test_plan_works_on_each_hand_first_and_never_asks_for_the_same_thing_twice(guide):
+    states = initial_states([s.id for s in guide.sections])
+    for two in (True, False):
+        steps = plan_session(guide, states, [], date(2026, 12, 1), lambda first, last: two)["steps"]
+        keys = [(s["first_bar"], s["last_bar"], s["tempo_percent"], s["hands"]) for s in steps]
+        assert len(set(keys)) == len(keys) and steps[-1]["kind"] == "run"
+        if two and any(d.hands == "both" for d in guide.sections[0].drills[:1]):
+            assert [s["hands"] for s in steps[:2]] == ["R", "L"]

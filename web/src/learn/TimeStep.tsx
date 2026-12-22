@@ -1,6 +1,6 @@
 // In time: a take at a tempo, judged live by the server, then what to do about it.
-import { ArrowRight, Hammer, Minus, Pause, Play, Plus, RotateCcw, SkipForward, Square, Timer } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Hammer, Minus, Music, Pause, Play, Plus, RotateCcw, SkipForward, Square, Timer } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TakeResult } from '../api';
 import { fmtPercent, plural } from '../format';
 import { TOUCH } from '../platform';
@@ -10,10 +10,20 @@ import type { Session } from '../session';
 import { Kbd, Segmented, toast } from '../ui';
 import { beatsOf, countInFor } from '../viz/layout';
 import { PlayBar } from '../viz/PlayBar';
-import { KEYS_SPAN } from './input';
+import { coverage, KEYS_SPAN } from './input';
 import { midiText, passageView, Portal, useListen, useStepKeys, type Ctx, type StepResult } from './parts';
 import { StepHead } from './StepHead';
 import type { Hands, Step } from './steps';
+
+const Sheet = lazy(() => import('../viz/Sheet'));
+const VIEW = 'pianalytics.view';
+const wantsSheet = () => {
+  try {
+    return localStorage.getItem(VIEW) === 'sheet';
+  } catch {
+    return false;
+  }
+};
 
 type Phase = 'ready' | 'starting' | 'running' | 'judging' | 'result';
 const TEMPO_MIN = 25, TEMPO_MAX = 150;
@@ -24,17 +34,29 @@ export interface DrillInfo {
   session: Session | null;
 }
 
-export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; step: Step; drill?: DrillInfo; onResult: (r: StepResult & { kind: 'time' }) => void; onNext: () => void }) {
+export function TimeStep({ ctx, step, drill, locked, onResult, onNext }: { ctx: Ctx; step: Step; drill?: DrillInfo; /** the section before has no clean run yet */ locked?: boolean; onResult: (r: StepResult & { kind: 'time' }) => void; onNext: () => void }) {
   const { transport, score, section, socket, keys, settings } = ctx;
   const [tempo, setTempo] = useState(step.tempo);
-  const [hands, setHands] = useState<Hands>(step.hands);
+  const passMark = Math.max(0.5, ctx.thresholds.note_accuracy - 0.05);
+  // the computer keyboard is an octave and a half: where both hands do not fit on it, one hand is the step
+  const oneHand = useMemo(() => {
+    if (TOUCH || ctx.source !== 'virtual' || step.hands !== 'both') return null;
+    const of = (h: Hands) => coverage(score.notes.filter((n) => n.bar >= step.firstBar && n.bar <= step.lastBar && (h === 'both' || n.hand === h)).map((n) => n.pitch));
+    if (of('both') >= passMark) return null;
+    const [R, L] = [of('R'), of('L')];
+    return Math.max(R, L) < passMark ? null : R >= L ? 'R' : 'L';
+  }, [ctx.source, step, score, passMark]);
+  const [hands, setHands] = useState<Hands>(oneHand ?? step.hands);
+  useEffect(() => setHands(oneHand ?? step.hands), [oneHand, step.hands]);
+  const [sheet, setSheet] = useState(wantsSheet);
+  const [marks, setMarks] = useState<Map<number, string>>(new Map());
   const [phase, setPhase] = useState<Phase>('ready');
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
-  const rungMoved = useRef<number | null>(null);
+  const [rungMoved, setRungMoved] = useState<number | null>(null);
   // a clean run raises the rung while its result is on screen: the new tempo applies from the next take
   useEffect(() => {
-    if (phaseRef.current === 'result') rungMoved.current = step.tempo;
+    if (phaseRef.current === 'result') setRungMoved(step.tempo);
     else setTempo(step.tempo);
   }, [step.tempo]);
 
@@ -44,7 +66,6 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
   const [result, setResult] = useState<TakeResult | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [beat, setBeat] = useState(-1);
-  const passMark = Math.max(0.5, ctx.thresholds.note_accuracy - 0.05);
   const live = phase === 'starting' || phase === 'running' || phase === 'judging';
   const { setBusy } = ctx;
   useEffect(() => {
@@ -90,11 +111,13 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
     (why: string) => {
       transport.clock.pause();
       transport.stage.pressed.clear();
+      transport.duration = view.duration;
+      transport.seek(rest);
       setPaused(false);
       setPhase('ready');
       setNote({ text: why, bad: true });
     },
-    [transport],
+    [transport, view, rest],
   );
   useEffect(() => {
     if (phase !== 'running' && phase !== 'judging') return;
@@ -108,8 +131,8 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
   }, [phase, transport, count, lost]);
 
   const passedBy = useCallback(
-    (r: TakeResult) => !r.demo && !r.summary.stopped_early && hands === step.hands && (r.progress.clean || r.summary.note_accuracy >= passMark),
-    [hands, step.hands, passMark],
+    (r: TakeResult) => !r.demo && !r.too_little && !r.summary.stopped_early && (hands === step.hands || hands === oneHand) && (r.progress.clean || r.summary.note_accuracy >= passMark),
+    [hands, step.hands, oneHand, passMark],
   );
 
   useEffect(() => {
@@ -117,6 +140,7 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
     const saved = { ...h };
     h.started = (m) => {
       transport.stage.resetStates();
+      setMarks(new Map());
       transport.duration = m.end_time + 30; // the server says when it ends
       endAt.current = m.end_time;
       transport.clock.anchor(-(m.starts_in ?? 0), performance.now());
@@ -136,6 +160,7 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
     };
     h.judgement = (m) => {
       const stage = transport.stage;
+      if (m.expected_id !== null && m.verdict !== 'wrong') setMarks((now) => new Map(now).set(m.expected_id!, m.verdict));
       if (m.verdict === 'miss') {
         if (m.expected_id !== null) stage.setState(m.expected_id, 'miss', m.time);
         return;
@@ -209,8 +234,8 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
 
   // a new take, perhaps with another tempo: the view changes first, then it starts
   const [asked, setAsked] = useState(0);
-  function start(t = rungMoved.current ?? tempo) {
-    rungMoved.current = null;
+  function start(t = rungMoved ?? tempo) {
+    setRungMoved(null);
     l.stop();
     setNote(null);
     setResult(null);
@@ -232,7 +257,8 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
       // before the music began there is nothing to judge
       socket.cancel();
       transport.clock.pause();
-      transport.seek(0);
+      transport.duration = view.duration;
+      transport.seek(rest);
       setPaused(false);
       setPhase('ready');
     } else socket.stop();
@@ -251,6 +277,8 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
   const space: (() => void) | null = phase === 'running' ? pauseToggle : phase === 'result' ? () => start() : phase === 'ready' ? () => l.toggle(view) : null;
   useStepKeys(enter, space);
 
+  const from = score.bars[step.firstBar - 1]?.start ?? 0;
+  const scoreTime = useCallback(() => from + ((transport.clock.now() - view.leadIn) * tempo) / 100, [transport, view, tempo, from]);
   const reach = !TOUCH && ctx.source === 'virtual' && view.notes.some((n) => n.pitch < keys.octave || n.pitch > keys.octave + KEYS_SPAN);
   const both = step.hands === 'both' && new Set(score.notes.filter((n) => n.bar >= step.firstBar && n.bar <= step.lastBar).map((n) => n.hand)).size > 1;
   return (
@@ -260,7 +288,7 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
           {drill
             ? `Slow enough to be easy, then a little faster each time, up to ${drill.target}%.`
             : step.whole
-              ? `Play along at ${tempo}%. A clean run is ${fmtPercent(ctx.thresholds.note_accuracy)} of the notes, evenly in time, and moves the section up to the next tempo.`
+              ? `Play along at ${tempo}%. A clean run is ${fmtPercent(ctx.thresholds.note_accuracy)} of the notes, evenly in time${locked ? '. This is practice until the section before has one: its clean run opens this section.' : ', and moves the section up to the next tempo.'}`
               : `Play along at ${tempo}%. Get ${fmtPercent(passMark)} of the notes to move on.`}
         </StepHead>
       </Portal>
@@ -277,6 +305,11 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
         />
       </Portal>
       <Portal el={ctx.slots.overlay}>
+        {sheet && (
+          <Suspense fallback={null}>
+            <Sheet score={score} firstBar={step.firstBar} lastBar={step.lastBar} hands={hands} position={scoreTime} marks={marks} onSeek={(t) => !live && transport.seek(view.leadIn + ((t - from) * 100) / tempo)} />
+          </Suspense>
+        )}
         {beat >= 0 && !paused && phase === 'running' && (
           <div className="count-in numeral" key={beat}>
             {(beat % count.perBar) + 1}
@@ -302,10 +335,14 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
           </span>
         ) : phase === 'starting' || phase === 'judging' ? (
           <span>{phase === 'starting' ? 'Starting' : 'Checking your take'}</span>
+        ) : oneHand && hands === oneHand && phase === 'ready' ? (
+          <span>
+            Both hands do not fit on the computer keyboard, so play the {oneHand === 'R' ? 'right' : 'left'} hand.{step.whole ? ' Clean runs of both need a piano.' : ''}
+          </span>
         ) : reach && phase === 'ready' ? (
           <span>The computer keyboard reaches only some of these notes. {both ? 'Try one hand at a time.' : 'A piano plays them all.'}</span>
         ) : (
-          <span>{phase === 'result' ? 'Your take: right notes stay bright, missed ones are dashed' : ''}</span>
+          <span>{phase === 'result' ? (sheet ? 'Your take: green was right, amber early or late, a cross missed' : 'Your take: right notes stay bright, missed ones are dashed') : ''}</span>
         )}
       </Portal>
       <Portal el={ctx.slots.bottom}>
@@ -326,7 +363,7 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
                 </button>
               ) : null}
               <button type="button" className={`btn large${!passed && !canFix ? ' primary' : ''}`} onClick={() => start()}>
-                <RotateCcw aria-hidden="true" /> {rungMoved.current && rungMoved.current !== tempo ? `Again at ${rungMoved.current}%` : 'Try again'} <Kbd>{!passed && !canFix ? 'Enter' : 'Space'}</Kbd>
+                <RotateCcw aria-hidden="true" /> {rungMoved && rungMoved !== tempo ? `Again at ${rungMoved}%` : 'Try again'} <Kbd>{!passed && !canFix ? 'Enter' : 'Space'}</Kbd>
               </button>
               <button type="button" className={`btn large${passed && !faster ? ' primary' : ' ghost'}`} onClick={onNext}>
                 {drill ? (drill.session ? (drill.session.at + 1 < drill.session.items.length ? 'Next' : 'Finish') : 'Back to the lesson') : passed ? 'Continue' : 'Skip'}
@@ -364,6 +401,21 @@ export function TimeStep({ ctx, step, drill, onResult, onNext }: { ctx: Ctx; ste
             )}
             <button type="button" className="btn ghost" aria-pressed={settings.practice.metronome} onClick={() => updateSettings({ practice: { metronome: !settings.practice.metronome } })}>
               <Timer aria-hidden="true" /> Metronome {settings.practice.metronome ? 'on' : 'off'}
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-pressed={sheet}
+              onClick={() => {
+                setSheet(!sheet);
+                try {
+                  localStorage.setItem(VIEW, sheet ? 'falling' : 'sheet');
+                } catch {
+                  /* a private window: until the page closes */
+                }
+              }}
+            >
+              <Music aria-hidden="true" /> Sheet music
             </button>
             <span className="grow" />
             <button type="button" className="btn ghost large" onClick={onNext}>
@@ -404,6 +456,7 @@ export function hardestBar(r: Pick<TakeResult, 'summary'>): { bar: number; hands
 
 function headline(r: TakeResult, passed: boolean, whole: boolean, drill: boolean, tempo: number): string {
   if (r.demo) return 'That was the simulated pianist';
+  if (r.too_little) return 'Only a few notes came through';
   if (r.summary.stopped_early) return 'Stopped early';
   if (r.progress.clean) return 'A clean run';
   if (passed) return drill ? `Good at ${tempo}%` : whole ? 'Good, though not a clean run yet' : 'You can play this in time';
@@ -412,12 +465,14 @@ function headline(r: TakeResult, passed: boolean, whole: boolean, drill: boolean
 
 function Facts({ r }: { r: TakeResult }) {
   const s = r.summary;
-  const bias = Math.round(s.bias_ms ?? 0);
+  const bias = Math.round(s.bias_ms ?? 0), hits = s.good + s.early + s.late;
   return (
     <p className="small muted tabular">
       {fmtPercent(s.note_accuracy)} of the notes
-      {Math.abs(bias) >= 15 ? `, about ${Math.abs(bias)} ms ${bias > 0 ? 'late' : 'early'}` : ', on the beat'}
-      {s.wrong > 0 && `, ${plural(s.wrong, 'wrong note')}`}, {Math.round(s.played_bpm)} bpm
+      {hits < 3 ? '' : Math.abs(bias) >= 15 ? `, about ${Math.abs(bias)} ms ${bias > 0 ? 'late' : 'early'}` : ', on the beat'}
+      {s.wrong > 0 && `, ${plural(s.wrong, 'wrong note')}`}
+      {hits >= 3 && `, ${Math.round(s.played_bpm)} bpm`}
+      {r.too_little && '. Too little to count as practice, so nothing was kept'}
       {!r.demo && r.reward.xp.total > 0 && `, +${r.reward.xp.total} XP`}
       {r.reward.level_after > r.reward.level_before && <b className="accent-text"> Level {r.reward.level_after}</b>}
     </p>
@@ -425,7 +480,7 @@ function Facts({ r }: { r: TakeResult }) {
 }
 
 export const eventText = (e: string) =>
-  e.replace(/^s(\d+) unlocked$/, 'Section $1 is open').replace(/^climbed to (\d+)%$/, 'Next time the section runs at $1%');
+  e.replace(/^section is locked$/, 'Practice only, until the section before has a clean run').replace(/^s(\d+) unlocked$/, 'Section $1 is open').replace(/^climbed to (\d+)%$/, 'Next time the section runs at $1%');
 
 function Coach({ r, pieceId, latency, whole }: { r: TakeResult; pieceId: string; latency: number; whole: boolean }) {
   const [fixed, setFixed] = useState(false);

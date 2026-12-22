@@ -630,9 +630,19 @@ export class Stage {
     ctx.font = '600 10px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = black ? '#f2ede4' : '#0f1115';
+    const x = kb.x[pitch] + kb.w[pitch] / 2, y = hitY + (black ? kbH * 0.62 - 8 : kbH - 20);
+    ctx.fillText(name(pitch), x, y);
+    // the computer key that plays it: a keycap above the name, so the two letters cannot be mixed up
     const letter = this.keyText?.(pitch);
-    if (letter) ctx.font = '600 14px Inter, system-ui, sans-serif';
-    ctx.fillText(letter ?? name(pitch), kb.x[pitch] + kb.w[pitch] / 2, hitY + (black ? kbH * 0.62 - 8 : kbH - 20));
+    if (!letter) return;
+    const s = Math.min(20, kb.w[pitch] - 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.beginPath();
+    ctx.roundRect?.(x - s / 2, y - 14 - s, s, s, 4);
+    ctx.stroke();
+    ctx.font = '600 12px Inter, system-ui, sans-serif';
+    ctx.fillText(letter, x, y - 14 - s / 2 + 4);
   }
 
   private keyColor(hand: string) {

@@ -2,6 +2,7 @@
 // few minutes, and when the app comes back into view.
 import { useEffect, useSyncExternalStore } from 'react';
 import { api, type CloudStatus } from './api';
+import { dataChanged } from './fresh';
 import { refreshProfile } from './me';
 import { loadSettings } from './prefs';
 
@@ -30,7 +31,10 @@ export function syncNow(): Promise<void> {
     try {
       const s = await api.cloud.sync();
       setCloud(s);
-      if (s.received) await Promise.all([refreshProfile(), loadSettings()]);
+      if (s.received) {
+        await Promise.all([refreshProfile(), loadSettings()]);
+        dataChanged();
+      }
     } catch {
       await api.cloud.status().then(setCloud, () => undefined);
     } finally {

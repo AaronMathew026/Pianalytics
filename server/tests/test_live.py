@@ -6,6 +6,7 @@ import mido
 import pytest
 from fastapi.testclient import TestClient
 
+from playing import play_bar
 from pianalytics.inputs import MidiInputSource, NoteEvent, ReplaySource, VirtualSource, list_midi_inputs
 from pianalytics.store import DB_NAME, Store
 from pianalytics.live import LiveSession
@@ -153,7 +154,36 @@ def test_ws_virtual_keyboard_and_stop(client_and_piece):
         msgs = collect_until_result(ws)
     result = msgs[-1]
     assert 1 <= result["summary"]["miss"] <= 3 and result["summary"]["wrong"] == 1  # what came after the stop is not held against anyone
-    assert client.get("/api/home").json()["days"][0]["seconds"] < 1.0  # time played, not the passage's length
+    # one stray key is judged, but it is not practice: nothing is kept, earned or counted as a day
+    assert result["too_little"] is True and result["demo"] is False and result["take_id"] is None and result["reward"]["xp"]["total"] == 0
+    home = client.get("/api/home").json()
+    assert home["days"] == [] and home["profile"]["streak"]["current"] == 0
+
+
+def test_a_take_that_was_really_played_is_kept_with_the_time_it_took(client_and_piece):
+    client, pid = client_and_piece
+    with client.websocket_connect("/ws/play") as ws:
+        ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 0.0})
+        assert ws.receive_json()["type"] == "started"
+        play_bar(ws, client, pid, 1)
+        ws.send_json({"type": "stop"})
+        result = collect_until_result(ws)[-1]
+    assert result["take_id"] and result["reward"]["xp"]["total"] > 0 and "too_little" not in result
+    assert client.get("/api/home").json()["days"][0]["seconds"] < 3.0  # time played, not the passage's length
+
+
+def test_stopping_after_a_good_start_is_not_a_clean_run(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    pid = client.post("/api/starters/hot-cross-buns").json()["piece"]["id"]
+    with client.websocket_connect("/ws/play") as ws:
+        ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 0.0})
+        assert ws.receive_json()["type"] == "started"
+        play_bar(ws, client, pid, 1)
+        ws.send_json({"type": "stop"})
+        result = collect_until_result(ws)[-1]
+    # every note so far was right: the page must still not tick the step off for it
+    assert result["summary"]["note_accuracy"] == 1.0 and result["summary"]["stopped_early"] is True
+    assert result["progress"]["clean"] is False and result["progress"]["gate"] == ["stopped before the end"]
 
 
 def test_ws_a_take_nobody_played_is_not_a_take(client_and_piece):
@@ -311,9 +341,11 @@ def test_ws_pause_and_resume_a_take_which_then_does_not_count_for_the_ladder(cli
     assert verdicts == ["good"] * 4  # the simulator paused with the take
     with client.websocket_connect("/ws/play") as ws:
         ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 0.0})
-        ws.send_json({"type": "note", "kind": "on", "pitch": 60})
         ws.send_json({"type": "pause"})
         ws.send_json({"type": "resume"})
+        while ws.receive_json()["type"] != "resumed":
+            pass
+        play_bar(ws, client, pid, 1)
         result = collect_until_result(ws)[-1]
     assert result["progress"]["gated_run"] is False  # a paused run is practice
     take = client.get(f"/api/pieces/{pid}/takes/{result['take_id']}").json()

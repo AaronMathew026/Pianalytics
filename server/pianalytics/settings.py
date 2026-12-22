@@ -78,6 +78,7 @@ class StageSettings(_Strict):
     left: str = Field("#6f9fd8", pattern=COLOUR)
     names: Literal["off", "letters", "solfege"] = "off"
     key_names: bool = True
+    key_letters: bool = Field(True, description="The computer keyboard's letters on the keys they play.")
     shape: Literal["rounded", "square", "pill"] = "rounded"
     lookahead: float = Field(3.0, ge=1.0, le=8.0, description="Seconds of music on screen: fewer falls faster.")
     beat_lines: bool = True

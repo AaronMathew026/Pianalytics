@@ -32,7 +32,7 @@ export interface Chunk {
   tip: string | null;
 }
 
-export const DEFAULT_PREFS: LessonPrefs = { path: 'guided', chunk_bars: 0, hands: 'together', tempo: 50 };
+export const DEFAULT_PREFS: LessonPrefs = { path: 'guided', chunk_bars: 0, hands: 'separate', tempo: 50 };
 
 export const PATHS: { value: LessonPath; label: string; detail: string }[] = [
   { value: 'guided', label: 'Guided', detail: 'Note by note, then each mini-section in time, then the whole section.' },

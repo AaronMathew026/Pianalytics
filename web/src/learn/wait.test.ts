@@ -34,7 +34,22 @@ describe('note by note', () => {
     expect(w.done).toBe(true);
     expect(w.noteOn(64)).toEqual({ kind: 'ignored' });
     expect(w.wrong).toBe(1);
-    expect(w.firstTry()).toEqual({ clean: 2, total: 3 });
+    expect(w.firstTry()).toEqual({ clean: 4, total: 5 });
+  });
+
+  it('asks for a chord again when its keys went down one after another, unless they are all held', () => {
+    const w = new WaitSession(NOTES, 250);
+    for (const [p, t] of [[48, 0], [64, 700]] as const) {
+      expect(w.noteOn(p, t).kind).toBe('hit');
+      w.noteOff(p);
+    }
+    expect(w.noteOn(67, 1400)).toEqual({ kind: 'apart' });
+    expect([w.index, w.remaining().length]).toEqual([0, 3]);
+    w.noteOff(67);
+    w.noteOn(48, 2000); // found one by one, but held: that is the chord
+    w.noteOn(64, 2600);
+    expect(w.noteOn(67, 3300)).toEqual({ kind: 'hit', advanced: true });
+    expect(w.firstTry()).toEqual({ clean: 0, total: 3 });
   });
 
   it('skip and restart', () => {

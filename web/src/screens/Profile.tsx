@@ -1,7 +1,7 @@
 // You: name, pictures, a few words, and the account on the Pianalytics Server that keeps it all in step.
 import { Camera, Cloud, CloudOff, ImagePlus, RefreshCw, Settings as Gear, Trash2, UsersRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, type CloudStatus, type Profile } from '../api';
+import { api, ApiError, type CloudStatus, type Profile } from '../api';
 import { setCloud, syncNow, useCloud } from '../cloud';
 import { fmtMinutes } from '../format';
 import { imageUrl, refreshProfile, setProfile, useProfile } from '../me';
@@ -316,7 +316,7 @@ function Account({ cloud }: { cloud: CloudStatus | null }) {
           await attempt(async () => setCloud(await api.cloud.signOut()), 'Still signed in');
         }}
       >
-        Everything stays on this device and in your account. The two stop syncing until you sign in again.
+        Everything stays on this device and in your account. The two stop syncing until you sign in again. Someone else who signs in here is asked before anything is joined to their account.
       </Confirm>
     </section>
   );
@@ -330,9 +330,31 @@ function SignIn({ server: known }: { server: string | null }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [other, setOther] = useState<string | null>(null); // another account's practice is on this device
+  async function send(add = false) {
+    if (mode === 'new' && !/^[a-z0-9_]{3,24}$/i.test(username.trim())) return setError('A user name has 3 to 24 letters, digits or underscores');
+    setBusy(true);
+    setError(null);
+    setOther(null);
+    try {
+      setCloud(await api.cloud.signIn({ server: server.trim(), username: username.trim(), password, create: mode === 'new', add }));
+      setPassword('');
+      toast(mode === 'new' ? 'Your account is ready' : 'Signed in');
+      await syncNow();
+    } catch (x) {
+      if (x instanceof ApiError && (x.detail as { code?: string } | null)?.code === 'other_account') setOther(x.message);
+      else setError(x instanceof Error ? x.message : 'could not sign in');
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className="panel" style={{ marginTop: 'var(--gap)' }} aria-label="Account">
       <h2>Your account</h2>
+      <Confirm open={!!other} title="Bring this device's practice along?" action={`Add it to ${username.trim()}`} onClose={() => setOther(null)} onConfirm={() => void send(true)}>
+        {other && other[0].toUpperCase() + other.slice(1)}. If you go on, its pieces, progress and profile are joined with those of {username.trim()}, on every device. To
+        keep the two apart, cancel and use another device or another user on this computer.
+      </Confirm>
       <p className="muted" style={{ maxWidth: '60ch', margin: '4px 0 16px' }}>
         Sign in to your own Pianalytics Server to keep pieces, courses, progress and settings the same on every device. It is reached over Tailscale only, so this
         device must be on the same tailnet. Without an account everything stays here.
@@ -342,18 +364,7 @@ function SignIn({ server: known }: { server: string | null }) {
         style={{ maxWidth: 420 }}
         onSubmit={async (e) => {
           e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            setCloud(await api.cloud.signIn({ server: server.trim(), username: username.trim(), password, create: mode === 'new' }));
-            setPassword('');
-            toast(mode === 'new' ? 'Your account is ready' : 'Signed in');
-            await syncNow();
-          } catch (x) {
-            setError(x instanceof Error ? x.message : 'could not sign in');
-          } finally {
-            setBusy(false);
-          }
+          await send();
         }}
       >
         <Segmented

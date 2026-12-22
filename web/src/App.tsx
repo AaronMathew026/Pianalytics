@@ -6,7 +6,8 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { plural } from './format';
 import { imageUrl, refreshProfile, useProfile } from './me';
 import { loadSettings } from './prefs';
-import { useRoute, type Route } from './router';
+import { placeScroll, useRoute, type Route } from './router';
+import { useSession } from './session';
 import { HomeScreen } from './screens/Home';
 import { LessonScreen } from './screens/Lesson';
 import { LibraryScreen } from './screens/Library';
@@ -47,10 +48,14 @@ export function App() {
   const route = useRoute();
   const profile = useProfile();
   const cloud = useCloud();
+  const session = useSession();
   const main = useRef<HTMLElement>(null);
   useCloudSync();
   useEffect(() => {
-    void loadSettings().catch(() => undefined);
+    let t = 0, wait = 1000;
+    const load = () => void loadSettings().catch(() => (t = window.setTimeout(load, (wait = Math.min(15_000, wait * 2)))));
+    load();
+    return () => window.clearTimeout(t);
   }, []);
 
   const first = useRef(true);
@@ -61,7 +66,7 @@ export function App() {
     if (first.current) first.current = false;
     else {
       // a new screen starts at its top, for the eye and for a screen reader
-      window.scrollTo(0, 0);
+      placeScroll();
       main.current?.focus({ preventScroll: true });
     }
   }, [place, route.screen]);
@@ -118,7 +123,7 @@ export function App() {
           {route.screen === 'piece' && <PieceScreen key={route.piece} piece={route.piece} tab={route.tab} />}
           {route.screen === 'learn' && (
             <LessonScreen
-              key={`${route.piece ?? ''}:${route.section ?? ''}:${route.drill ? JSON.stringify(route.drill) : ''}`}
+              key={`${route.piece ?? ''}:${route.section ?? ''}:${route.drill ? JSON.stringify(route.drill) : ''}:${session?.at ?? ''}`}
               piece={route.piece}
               section={route.section}
               step={route.step}

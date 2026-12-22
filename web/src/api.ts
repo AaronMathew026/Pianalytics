@@ -224,6 +224,8 @@ export interface Starter {
   about: string;
   key: string;
   bars: number;
+  /** every note is within reach of the computer keyboard */
+  fits: boolean;
   piece_id: string | null;
 }
 export type DrillKind = 'sight' | 'ear' | 'scales' | 'notes' | 'free';
@@ -334,6 +336,7 @@ export interface Settings {
     left: string;
     names: 'off' | 'letters' | 'solfege';
     key_names: boolean;
+    key_letters: boolean;
     shape: 'rounded' | 'square' | 'pill';
     lookahead: number;
     beat_lines: boolean;
@@ -459,6 +462,8 @@ export interface TakeResult {
   /** null for the simulated pianist, whose takes are shown but not kept */
   take_id: string | null;
   demo?: boolean;
+  /** a few stray keys: shown, but not kept or counted */
+  too_little?: boolean;
   /** the last takes were all this many ms late (+) or early (-), and even: more likely the setup than the player */
   steady_offset_ms: number | null;
   summary: { note_accuracy: number; timing_error_beats: number; played_bpm: number; good: number; early: number; late: number; wrong: number; miss: number; expected: number; bias_ms: number | null; spread_ms: number | null; stopped_early?: boolean; bars: { bar: number; expected: number; accuracy: number; wrong_hands: Record<string, number>; miss_hands: Record<string, number> }[] };
@@ -494,10 +499,14 @@ export interface TakeRecord extends TakeSummaryRow {
   judgements: { verdict: JudgedVerdict; pitch: number; time: number; expected_id: number | null; hand: 'L' | 'R' | null }[];
 }
 
+const FIELD: Record<string, string> = { title: 'title', composer: 'composer', name: 'name', bio: 'text about you', label: 'label' };
 /** The server's own words; for a rejected form, the first field's. */
 function reason(status: number, detail: unknown): string {
   if (typeof detail === 'string' && detail && !detail.startsWith('<')) return detail;
+  if (typeof (detail as { message?: unknown } | null)?.message === 'string') return (detail as { message: string }).message;
   const first = Array.isArray(detail) ? (detail[0] as { msg?: string; loc?: unknown[] }) : null;
+  const field = String(first?.loc?.at(-1) ?? '');
+  if (first?.msg && /at most (\d+) char/.test(first.msg)) return `the ${FIELD[field] ?? 'text'} is too long: ${/at most (\d+)/.exec(first.msg)![1]} letters at most`;
   return first?.msg ? `${first.loc?.at(-1) ?? ''}: ${first.msg}`.replace(/^: /, '') : `the app answered with an error (${status})`;
 }
 export class ApiError extends Error {
@@ -548,7 +557,7 @@ export const api = {
   cloud: {
     status: () => request<CloudStatus>('/api/cloud'),
     check: (server: string) => request<{ server: string; registration: boolean }>('/api/cloud/check', json('POST', { server })),
-    signIn: (body: { server: string; username: string; password: string; create: boolean }) => request<CloudStatus>('/api/cloud/sign-in', json('POST', body)),
+    signIn: (body: { server: string; username: string; password: string; create: boolean; add?: boolean }) => request<CloudStatus>('/api/cloud/sign-in', json('POST', body)),
     signOut: () => request<CloudStatus>('/api/cloud/sign-out', { method: 'POST' }),
     sync: () => request<CloudStatus & { received: number; sent: number }>('/api/cloud/sync', { method: 'POST' }),
     leaderboard: (period: 'week' | 'month' | 'all') => request<{ people: LeaderRow[] }>(`/api/cloud/leaderboard?period=${period}`),

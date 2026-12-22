@@ -9,20 +9,21 @@ import { TOUCH } from '../platform';
 import { leaveTo, navigate, pieceHref, type SkillTool } from '../router';
 import { endSession, nextInSession, useSession } from '../session';
 import { Keyboard, span, useKeys, type Keys } from '../skills/keys';
-import { chordName, EAR, evenness, exercise, keyLabel, MAJOR_KEYS, MINOR_KEYS, PATTERNS, pc, question, READING, reading, spelled, type EarKind, type Hand, type Pattern, type Question } from '../skills/theory';
-import { attempt, Modal, PageHead, Segmented, Switch, toast, useLoad } from '../ui';
+import { choicesOf, chordName, EAR, evenness, exercise, keyLabel, MAJOR_KEYS, MINOR_KEYS, PATTERNS, pc, question, READING, reading, sample, spelled, type EarKind, type Hand, type Pattern, type Question } from '../skills/theory';
+import { attempt, Loading, Modal, PageHead, Segmented, Switch, toast, useLoad } from '../ui';
 
 const Staff = lazy(() => import('../skills/Staff'));
+const ReadInTime = lazy(() => import('../skills/ReadInTime').then((m) => ({ default: m.ReadInTime })));
 const TOOLS: { id: SkillTool; label: string; icon: LucideIcon; about: string }[] = [
   { id: 'free', label: 'Free play', icon: PianoIcon, about: 'Play anything. See the names of your chords and keep what you like as a piece.' },
-  { id: 'sight', label: 'Sight reading', icon: Eye, about: 'Short lines on the staff, new every time. Read them and play them.' },
+  { id: 'sight', label: 'Sight reading', icon: Eye, about: 'New lines every time. Find the notes on the staff, or read whole bars in time.' },
   { id: 'ear', label: 'Ear training', icon: Ear, about: 'Tell intervals and chords apart by ear, or play a tune back.' },
   { id: 'scales', label: 'Scales and chords', icon: Music4, about: 'Scales, arpeggios and inversions in every key, with fingering.' },
 ];
 
 export function SkillsScreen({ tool }: { tool?: SkillTool }) {
   if (tool === 'free') return <FreePlay />;
-  if (tool === 'sight') return <SightReading />;
+  if (tool === 'sight') return <Suspense fallback={<Loading />}><SightReading /></Suspense>;
   if (tool === 'ear') return <EarTraining />;
   if (tool === 'scales') return <Scales />;
   return <Overview />;
@@ -53,12 +54,22 @@ function Overview() {
 }
 
 // -- the shell every exercise shares --------------------------------------------------------------------------------
-function Studio({ title, sub, keys, options, children, piano }: { title: string; sub: ReactNode; keys: Keys; options?: ReactNode; children: ReactNode; piano: ReactNode }) {
+export function Studio({ title, sub, keys, options, children, piano, onExit }: { /** asked before leaving; true: stay */ onExit?: () => boolean; title: string; sub: ReactNode; keys: Keys; options?: ReactNode; children: ReactNode; piano: ReactNode }) {
   const session = useSession();
   useStudioFocus();
-  const exit = () => (endSession(), leaveTo('#/skills'));
+  const leave = () => {
+    if (onExit?.()) return;
+    endSession();
+    leaveTo('#/skills');
+  };
+  const leaving = useRef(leave);
+  leaving.current = leave;
   useEffect(() => {
-    const f = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('dialog[open]') && exit();
+    const f = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+      e.preventDefault(); // or it would also close the dialog this may open
+      leaving.current();
+    };
     window.addEventListener('keydown', f);
     return () => window.removeEventListener('keydown', f);
   }, []);
@@ -66,7 +77,7 @@ function Studio({ title, sub, keys, options, children, piano }: { title: string;
   return (
     <div className="studio">
       <header className="studio-top">
-        <button type="button" className="btn ghost icon" onClick={exit} title="Close (Esc)" aria-label="Close">
+        <button type="button" className="btn ghost icon" onClick={leave} title="Close (Esc)" aria-label="Close">
           <X />
         </button>
         <div className="studio-title">
@@ -103,14 +114,14 @@ function Studio({ title, sub, keys, options, children, piano }: { title: string;
 }
 
 /** Keeps the finished exercise: experience, the day's goal, the streak. */
-async function keep(kind: DrillKind, seconds: number, correct = 0, total = 0, label = ''): Promise<DrillResult | null> {
+export async function keep(kind: DrillKind, seconds: number, correct = 0, total = 0, label = ''): Promise<DrillResult | null> {
   let r: DrillResult | null = null;
   await attempt(async () => (r = await api.drill({ kind, seconds: Math.max(1, Math.round(seconds)), correct, total, label })), 'Not saved');
   void syncNow();
   return r;
 }
 
-function Summary({ title, lines, result, again }: { title: string; lines: ReactNode[]; result: DrillResult | null; again: () => void }) {
+export function Summary({ title, lines, result, again }: { title: string; lines: ReactNode[]; result: DrillResult | null; again: () => void }) {
   const again_ = useRef<HTMLButtonElement>(null);
   useEffect(() => again_.current?.focus(), []);
   return (
@@ -133,7 +144,7 @@ function Summary({ title, lines, result, again }: { title: string; lines: ReactN
   );
 }
 
-function useWidth() {
+export function useWidth() {
   const [w, set] = useState(window.innerWidth);
   useEffect(() => {
     const f = () => set(window.innerWidth);
@@ -143,7 +154,7 @@ function useWidth() {
   return w;
 }
 /** A wrong key lights up red for a moment. */
-function useWrong(): [number | null, (p: number) => void] {
+export function useWrong(): [number | null, (p: number) => void] {
   const [wrong, set] = useState<number | null>(null);
   const t = useRef(0);
   return [
@@ -169,6 +180,7 @@ function FreePlay() {
   const [recording, setRecording] = useState<number | null>(null);
   const [taken, setTaken] = useState<Taken[]>([]);
   const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [clock, setClock] = useState(0);
   const open = useRef(new Map<number, Taken>());
   const rec = useRef<{ from: number; notes: Taken[] } | null>(null);
@@ -198,7 +210,9 @@ function FreePlay() {
   const held = [...keys.held].sort((a, b) => a - b);
   const chord = chordName(held);
   useEffect(() => {
-    if (chord && held.length > 2) setLast(chord);
+    if (!chord || held.length < 3) return;
+    const t = window.setTimeout(() => setLast(chord), 400); // once it is settled: it is also read out
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chord]);
   useEffect(() => {
@@ -221,17 +235,24 @@ function FreePlay() {
     const notes = rec.current!.notes.map((n) => (n.end ? n : { ...n, end: Math.max(now, n.start + 0.05) }));
     rec.current = null;
     setRecording(null);
-    if (notes.length) setTaken(notes);
+    if (notes.length) {
+      setTaken(notes);
+      setAsking(true);
+    }
     else toast('Nothing was played, so there is nothing to keep');
   }
   return (
     <Studio
       title="Free play"
+      onExit={() => (recording === null ? false : (toggle(), true))}
       sub={keys.port ? 'Play anything' : TOUCH ? 'Plug in a piano, or play the keys below' : 'Play the keys below, or the letters A to ; on your keyboard'}
       keys={keys}
       piano={<Keyboard keys={keys} low={room[0]} high={room[1]} onShift={(by) => setShift((s) => s + by)} />}
     >
-      <div className="prompt" aria-live="polite" style={{ minHeight: '1.2em' }}>
+      <span className="sr-only" role="status">
+        {last}
+      </span>
+      <div className="prompt" style={{ minHeight: '1.2em' }}>
         {chord ?? (held.length ? held.map((p) => spelled(p)).join(' ') : <span className="faint">{last ?? 'Play a chord'}</span>)}
       </div>
       <p className="muted" style={{ minHeight: '1.5em' }}>
@@ -242,7 +263,12 @@ function FreePlay() {
         {recording !== null ? <Square aria-hidden="true" /> : <Circle aria-hidden="true" />}
         {recording !== null ? `Stop recording, ${fmtDuration(clock)}` : 'Record'}
       </button>
-      <SaveRecording notes={taken} open={taken.length > 0} busy={saving} setBusy={setSaving} onClose={() => setTaken([])} play={(on) => (on ? void replay(keys, taken) : keys.stopDemo())} />
+      {recording === null && taken.length > 0 && !asking && (
+        <button type="button" className="btn" onClick={() => setAsking(true)}>
+          Keep your last recording, {plural(taken.length, 'note')}
+        </button>
+      )}
+      <SaveRecording notes={taken} open={asking} busy={saving} setBusy={setSaving} onClose={() => setAsking(false)} onDiscard={() => (setAsking(false), setTaken([]))} play={(on) => (on ? void replay(keys, taken) : keys.stopDemo())} />
     </Studio>
   );
 }
@@ -254,7 +280,7 @@ async function replay(keys: Keys, notes: Taken[]) {
   const t0 = s.ctx.currentTime + 0.05 - Math.min(...notes.map((n) => n.start));
   s.send(notes.flatMap((n) => [{ type: 'on', note: n.pitch, velocity: n.velocity, when: t0 + n.start }, { type: 'off', note: n.pitch, when: t0 + n.end }]));
 }
-function SaveRecording({ notes, open, busy, setBusy, onClose, play }: { notes: Taken[]; open: boolean; busy: boolean; setBusy: (b: boolean) => void; onClose: () => void; play: (on: boolean) => void }) {
+function SaveRecording({ notes, open, busy, setBusy, onClose, onDiscard, play }: { onDiscard: () => void; notes: Taken[]; open: boolean; busy: boolean; setBusy: (b: boolean) => void; onClose: () => void; play: (on: boolean) => void }) {
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -271,7 +297,8 @@ function SaveRecording({ notes, open, busy, setBusy, onClose, play }: { notes: T
           setError(null);
           try {
             const r = await api.saveRecording(title.trim() || 'Recording', notes);
-            close();
+            play(false);
+            onDiscard(); // it is in the library now
             navigate(pieceHref(r.piece.id));
           } catch (x) {
             setError(x instanceof Error ? x.message : 'could not be saved');
@@ -297,7 +324,7 @@ function SaveRecording({ notes, open, busy, setBusy, onClose, play }: { notes: T
             <Play aria-hidden="true" /> Listen
           </button>
           <span className="grow" />
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={() => (play(false), onDiscard())}>
             Discard
           </button>
           <button className="btn primary" disabled={busy}>
@@ -319,7 +346,28 @@ const remember = (k: string, v?: number): number => {
     return v ?? 0;
   }
 };
+type Mode = 'find' | 'time';
 function SightReading() {
+  const [mode, setMode] = useState<Mode>(() => (remember('reading-mode') ? 'time' : 'find'));
+  const pick = (
+    <div className="field">
+      <span>Practise</span>
+      <Segmented<Mode>
+        label="Practise"
+        value={mode}
+        onChange={(m) => (remember('reading-mode', Number(m === 'time')), setMode(m))}
+        options={[
+          { value: 'find', label: 'Finding the notes' },
+          { value: 'time', label: 'Reading in time' },
+        ]}
+      />
+    </div>
+  );
+  return mode === 'find' ? <FindNotes mode={pick} /> : <ReadInTime mode={pick} />;
+}
+
+/** The staff at the player's own pace: which key is that? */
+function FindNotes({ mode }: { mode: ReactNode }) {
   const width = useWidth();
   const [level, setLevel] = useState(() => Math.min(READING.length - 1, remember('reading')));
   const [line, setLine] = useState(0);
@@ -330,8 +378,15 @@ function SightReading() {
   const [done, setDone] = useState<DrillResult | null | undefined>(undefined);
   const started = useRef(0);
   const [wrong, showWrong] = useWrong();
+  const place = useRef(0); // notes can arrive faster than the page is drawn
+  const pause = useRef(0);
+  const missed = useRef(new Set<number>());
+  useEffect(() => () => window.clearTimeout(pause.current), []);
 
   const begin = (lv = level) => {
+    window.clearTimeout(pause.current);
+    place.current = 0;
+    missed.current = new Set();
     setLevel(remember('reading', lv));
     setLine(0);
     setTally({ right: 0, seconds: 0 });
@@ -343,19 +398,24 @@ function SightReading() {
   };
   const keys = useKeys({
     note: (pitch, _, t) => {
-      if (done !== undefined || at >= LENGTH) return;
+      const i = place.current;
+      if (done !== undefined || i >= LENGTH) return;
       if (!started.current) started.current = t;
-      if (pitch !== music.notes[at]) {
+      if (pitch !== music.notes[i]) {
         showWrong(pitch);
-        return setBad((b) => new Set(b).add(at));
+        missed.current.add(i);
+        return setBad(new Set(missed.current));
       }
-      if (at < LENGTH - 1) return setAt(at + 1);
-      const right = tally.right + LENGTH - bad.size, seconds = tally.seconds + (t - started.current) / 1000;
+      place.current = i + 1;
+      if (i < LENGTH - 1) return setAt(i + 1);
+      const right = tally.right + LENGTH - missed.current.size, seconds = tally.seconds + (t - started.current) / 1000;
       setTally({ right, seconds });
       setAt(LENGTH);
       started.current = 0;
       if (line < LINES - 1)
-        window.setTimeout(() => {
+        pause.current = window.setTimeout(() => {
+          place.current = 0;
+          missed.current = new Set();
           setLine(line + 1);
           setMusic(reading(level, LENGTH));
           setAt(0);
@@ -374,6 +434,8 @@ function SightReading() {
       sub={done === undefined ? `Line ${line + 1} of ${LINES}` : 'Finished'}
       keys={keys}
       options={
+        <>
+          {mode}
         <label className="field">
           <span>Level</span>
           <select className="input" value={level} onChange={(e) => begin(Number(e.target.value))}>
@@ -384,6 +446,7 @@ function SightReading() {
             ))}
           </select>
         </label>
+        </>
       }
       piano={<Keyboard keys={keys} low={phoneLow} high={phoneHigh} wrong={wrong} hint={done === undefined && level < 2 && line === 0 && at === 0 ? new Set([music.notes[0]]) : undefined} />}
     >
@@ -407,6 +470,9 @@ function SightReading() {
           <p className="muted">
             {music.hand === 'R' ? 'Right' : 'Left'} hand, {keyLabel(music.key, 'major')}
           </p>
+          <span className="sr-only" role="status">
+            {wrong !== null ? `Not ${noteName(wrong)}. Note ${at + 1} of ${LENGTH}` : ''}
+          </span>
         </>
       )}
     </Studio>
@@ -426,13 +492,14 @@ function EarTraining() {
   const [missed, setMissed] = useState(false);
   const [right, setRight] = useState(0);
   const [done, setDone] = useState<DrillResult | null | undefined>(undefined);
+  const [kept, setKept] = useState<DrillResult | null>(null);
   const from = useRef(performance.now());
   const busy = useRef(0);
   const [wrong, showWrong] = useWrong();
 
   const play = (x: Question) => {
-    const end = performance.now() + 900 * x.play.length;
-    busy.current = end;
+    const gap = kind === 'echo' ? 480 : 750;
+    busy.current = performance.now() + gap * x.play.length;
     void keys.demo(x.play, kind === 'echo' ? 480 : 750, kind === 'chords' ? 1800 : undefined);
   };
   function ask(k = kind, lv = level, first = false) {
@@ -453,11 +520,11 @@ function EarTraining() {
     const score = right + Number(ok);
     setRight(score);
     if (n < QUESTIONS - 1) return;
-    void keep('ear', (performance.now() - from.current) / 1000, score, QUESTIONS, EAR[kind].label).then(setDone);
+    void keep('ear', (performance.now() - from.current) / 1000, score, QUESTIONS, EAR[kind].label).then(setKept);
   }
   const keys = useKeys({
     note: (pitch) => {
-      if (kind !== 'echo' || !q?.tune || said) return;
+      if (kind !== 'echo' || !q?.tune || said || performance.now() < busy.current) return; // not while it is still sounding
       const want = q.tune[heard.length];
       if (pc(pitch) !== pc(want)) {
         showWrong(pitch);
@@ -471,8 +538,10 @@ function EarTraining() {
       }
     },
   });
+  const lowest = q ? Math.min(...q.play.flat()) : 60;
   function answer(a: string) {
-    if (!q || said) return;
+    if (!q) return;
+    if (said) return void keys.demo(sample(kind, a, lowest), 750, kind === 'chords' ? 1800 : undefined); // compare them
     setSaid(a);
     finish(a === q.answer);
   }
@@ -491,6 +560,10 @@ function EarTraining() {
     setDone(undefined);
   };
   const [low, high] = useMemo(() => span(q?.tune ?? q?.play.flat() ?? [], width), [q, width]);
+  const prompt = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (q) (prompt.current?.querySelector<HTMLElement>('.answers button') ?? prompt.current?.querySelector<HTMLElement>('.prompt'))?.focus(); // the button pressed has gone
+  }, [n, q]);
   const show = said && q ? new Set(q.tune ? [] : q.play.flat()) : undefined;
   return (
     <Studio
@@ -530,24 +603,38 @@ function EarTraining() {
       ) : !q ? (
         <>
           <p>{EAR[kind].about}</p>
+          {kind !== 'echo' && (
+            <>
+              <p className="muted">Hear each one first, as often as you like.</p>
+              <div className="answers">
+                {choicesOf(kind, level).map((c) => (
+                  <button key={c} type="button" className="btn" disabled={!keys.sound} onClick={() => void keys.demo(sample(kind, c, 60), 750, kind === 'chords' ? 1800 : undefined)}>
+                    <Play aria-hidden="true" /> {c}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <button type="button" className="btn primary large" onClick={() => ask(kind, level, true)} disabled={!keys.sound}>
             <Play aria-hidden="true" /> Start
           </button>
         </>
       ) : (
-        <>
-          <p className="prompt" role="status" style={{ minHeight: '1.2em' }}>
+        <div className="drill-in" ref={prompt}>
+          <p className="prompt" role="status" tabIndex={-1} style={{ minHeight: '1.2em' }}>
             {said ? (kind === 'echo' ? (missed ? 'Got there' : 'That is it') : said === q.answer ? said : `It was: ${q.answer.toLowerCase()}`) : kind === 'echo' ? `${heard.length} of ${q.tune!.length}` : 'What was that?'}
           </p>
           {kind !== 'echo' && (
             <div className="answers">
               {q.choices.map((c) => (
-                <button key={c} type="button" className={`btn${said && c === q.answer ? ' right' : said === c ? ' wrong' : ''}`} onClick={() => answer(c)} disabled={!!said && c !== q.answer && said !== c}>
+                <button key={c} type="button" className={`btn${said && c === q.answer ? ' right' : said === c ? ' wrong' : ''}`} onClick={() => answer(c)} aria-label={said ? `Hear ${c.toLowerCase()}` : undefined}>
+                  {said && <Play aria-hidden="true" />}
                   {c}
                 </button>
               ))}
             </div>
           )}
+          {said && kind !== 'echo' && <p className="small muted">Press any of them to compare how they sound from the same note.</p>}
           <div className="row">
             <button type="button" className="btn" onClick={() => play(q)}>
               <Play aria-hidden="true" /> Hear it again
@@ -564,13 +651,13 @@ function EarTraining() {
                 Give me the next note
               </button>
             )}
-            {said && n < QUESTIONS - 1 && (
-              <button type="button" className="btn primary" onClick={next} autoFocus>
-                Next
+            {said && (
+              <button type="button" className="btn primary" onClick={n < QUESTIONS - 1 ? next : () => setDone(kept)} autoFocus>
+                {n < QUESTIONS - 1 ? 'Next' : 'See the result'}
               </button>
             )}
           </div>
-        </>
+        </div>
       )}
     </Studio>
   );
@@ -595,8 +682,16 @@ function Scales() {
     setAt(0);
     setDone(undefined);
   };
-  useEffect(reset, [stops]);
+  const round = useRef(0);
+  const [demo, setDemo] = useState(false);
+  useEffect(() => {
+    round.current++;
+    live.current?.stopDemo(); // the last scale does not play on under the new one's name
+    setDemo(false);
+    reset();
+  }, [stops]);
 
+  const live = useRef<Keys | null>(null);
   const keys = useKeys({
     note: (pitch, _, t) => {
       const r = run.current, i = r.times.length;
@@ -615,15 +710,22 @@ function Scales() {
       r.times.push(t);
       setAt(i + 1);
       if (i + 1 < stops.length) return;
-      const right = stops.length - r.bad.size;
+      const right = stops.length - r.bad.size, mine = round.current;
       setReport({ right, even: evenness(r.times) });
-      void keep('scales', (t - r.from) / 1000, right, stops.length, `${keyLabel(key, pattern)}, ${PATTERNS[pattern].label.toLowerCase()}`).then(setDone);
+      void keep('scales', (t - r.from) / 1000, right, stops.length, `${keyLabel(key, pattern)}, ${PATTERNS[pattern].label.toLowerCase()}`).then((x) => mine === round.current && setDone(x));
     },
   });
+  live.current = keys;
   const minor = PATTERNS[pattern].minor;
   const [low, high] = useMemo(() => span(stops.flatMap((s) => s.notes.map((n) => n.pitch)), width), [stops, width]);
   const stop = stops[at];
   const fingers = new Map(stop?.notes.flatMap((n) => (n.finger ? [[n.pitch, n.finger] as const] : [])));
+  const hear = () => {
+    if (demo) return keys.stopDemo(), setDemo(false);
+    const mine = round.current;
+    setDemo(true);
+    void keys.demo(stops.map((s) => s.notes.map((n) => n.pitch)), pattern === 'chords' ? 700 : 320).then(() => mine === round.current && setDemo(false));
+  };
   const choose = (p: Pattern) => {
     const names: readonly string[] = PATTERNS[p].minor ? MINOR_KEYS : MAJOR_KEYS;
     if (!names.includes(key)) setKey(names.find((k) => k[0] === key[0]) ?? names[0]);
@@ -705,8 +807,8 @@ function Scales() {
             {at === 0 ? 'Play it at your own speed, as evenly as you can.' : `${at} of ${stops.length}`}
           </p>
           <div className="row">
-            <button type="button" className="btn" onClick={() => void keys.demo(stops.map((s) => s.notes.map((n) => n.pitch)), pattern === 'chords' ? 700 : 320)} disabled={!keys.sound}>
-              <Play aria-hidden="true" /> Hear it
+            <button type="button" className="btn" onClick={hear} disabled={!keys.sound}>
+              {demo ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />} {demo ? 'Stop' : 'Hear it'}
             </button>
             {at > 0 && (
               <button type="button" className="btn ghost" onClick={reset}>

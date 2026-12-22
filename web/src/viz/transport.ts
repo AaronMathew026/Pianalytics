@@ -150,7 +150,7 @@ export class Transport {
     // after a stretch with no frames (a hidden page) what was missed is skipped, not played all at once
     if (Math.abs(t - this.last) > 0.3) {
       if (this.sounding) this.scheduler?.reset(t);
-      this.nextClick = this.clicks.findIndex((c) => c.time >= t - 0.01);
+      this.nextClick = this.clicks.findIndex((c) => c.time >= t - 0.1); // the first click may be a frame or two old: it plays at once
       if (this.nextClick < 0) this.nextClick = this.clicks.length;
     }
     this.last = t;

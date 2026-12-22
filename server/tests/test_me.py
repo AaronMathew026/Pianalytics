@@ -51,6 +51,7 @@ def test_piece_details_and_file(web):
     assert (r["title"], r["tags"], r["favourite"]) == ("Étude", ["exam"], True)
     f = web.get(f"/api/pieces/{pid}/midi")
     assert f.content == MIDI and "attachment" in f.headers["content-disposition"]
+    assert "filename*=UTF-8''%C3%89tude.mid" in f.headers["content-disposition"]  # the accent is kept
     assert web.patch("/api/pieces/0000000000000000", json={"title": "x"}).status_code == 404
 
 

@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type AppInfo, type MidiPorts, type Role, type Settings, type SettingsPayload, type Widget } from '../api';
 import { getPiano } from '../audio/piano';
 import { SOURCE_LABEL, type Source } from '../learn/input';
-import { IN_APP } from '../platform';
-import { contrast, updateSettings, useSettings } from '../prefs';
+import { IN_APP, TOUCH } from '../platform';
+import { contrast, loadSettings, updateSettings, useSettings } from '../prefs';
+import { useAddress } from '../router';
 import { useKeys } from '../skills/keys';
 import { attempt, LoadError, Loading, Modal, PageHead, Segmented, Switch, useLoad } from '../ui';
 import { UpdateStatusLine } from '../UpdateBanner';
@@ -25,8 +26,10 @@ type Part = (typeof PARTS)[number]['id'];
 
 export default function SettingsScreen() {
   const data = useSettings();
-  const { error, reload } = useLoad(api.settings); // only to say why, if they cannot be read
-  const [part, setPart] = useState<Part>('look');
+  const { error, reload } = useLoad(() => (data ? Promise.resolve() : loadSettings()));
+  const [view, setView] = useAddress({ part: 'look' });
+  const part = (PARTS.find((p) => p.id === view.part && (p.id !== 'ai' || !IN_APP))?.id ?? 'look') as Part;
+  const setPart = (part: Part) => setView({ part });
   if (!data) return error ? <div className="page"><LoadError error={error} retry={reload} /></div> : <Loading />;
   const s = data.settings;
   return (
@@ -159,6 +162,7 @@ function Notes({ s }: { s: Settings }) {
         <Segmented label="Names on the notes" value={g.names} onChange={(names) => set({ names })} options={[{ value: 'off', label: 'None' }, { value: 'letters', label: 'C D E' }, { value: 'solfege', label: 'Do Re Mi' }]} />
       </Row>
       <Toggle title="Names on the keys" value={g.key_names} onChange={(key_names) => set({ key_names })} />
+      {!TOUCH && <Toggle title="Computer keys on the keys" note="The letter that plays each key, when no piano is connected" value={g.key_letters} onChange={(key_letters) => set({ key_letters })} />}
       <Toggle title="Beat lines" value={g.beat_lines} onChange={(beat_lines) => set({ beat_lines })} />
       <Slider title="Speed" note="How much music is on screen at once. Less falls faster." value={g.lookahead} min={1} max={8} step={0.5} show={`${g.lookahead} s`} onChange={(lookahead) => set({ lookahead })} />
     </>
@@ -167,7 +171,8 @@ function Notes({ s }: { s: Settings }) {
 /** A few bars falling on a small stage, drawn with the settings as they are. */
 function StagePreview() {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [playing, setPlaying] = useState(true);
+  const still = useRef(document.documentElement.dataset.motion !== 'full' || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const [playing, setPlaying] = useState(!still.current);
   const clock = useRef<Clock | null>(null);
   useEffect(() => {
     const stage = new Stage(ref.current!), c = (clock.current = new Clock());
@@ -180,7 +185,8 @@ function StagePreview() {
     const loop = new Loop(c);
     loop.add(stage);
     loop.start();
-    c.play();
+    if (still.current) c.seek(1.5);
+    else c.play();
     const back = window.setInterval(() => c.now() > 7 && c.seek(0), 100);
     return () => {
       window.clearInterval(back);

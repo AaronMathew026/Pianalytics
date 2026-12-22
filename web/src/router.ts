@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /** The course page's tabs: the guide being learnt, or the AI plan and its progress. */
 export type PieceTab = 'guide' | 'plan';
@@ -121,6 +121,25 @@ export function navigate(href: string) {
 // fresh tab opened on a deep link).
 const trail: string[] = [];
 let at = -1;
+const scrolls: number[] = [];
+let cameBack = false;
+/** Dialogs that are open, the topmost last. Back closes them one at a time instead of leaving the page behind them. */
+export const dialogs: (() => void)[] = [];
+const moved = new Set<() => void>();
+let returning = false;
+function onHash() {
+  if (returning) return void (returning = false);
+  const i = (window.history.state as { i?: number } | null)?.i;
+  if (dialogs.length && i !== undefined && i < at) {
+    returning = true;
+    window.history.forward();
+    return dialogs[dialogs.length - 1]();
+  }
+  scrolls[at] = window.scrollY;
+  cameBack = i !== undefined;
+  track();
+  moved.forEach((f) => f());
+}
 function track() {
   const i = (window.history.state as { i?: number } | null)?.i; // set: an entry visited before; not set: a new one
   at = i ?? at + 1;
@@ -131,7 +150,29 @@ function track() {
   trail[at] = window.location.hash || '#/';
 }
 track();
-window.addEventListener('hashchange', track);
+window.addEventListener('hashchange', onHash);
+if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'; // the lists load first
+/** The Android app's Back button asks here first. */
+(window as unknown as { pianalyticsBack: () => boolean }).pianalyticsBack = () => {
+  const top = dialogs[dialogs.length - 1];
+  top?.();
+  return !!top;
+};
+/** A new screen starts at its top; one come back to, where it was, as soon as it is long enough again. */
+export function placeScroll() {
+  const y = cameBack ? (scrolls[at] ?? 0) : 0, until = performance.now() + 1500;
+  window.scrollTo(0, y);
+  if (!y) return;
+  let stop = false;
+  const halt = () => (stop = true);
+  ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach((e) => window.addEventListener(e, halt, { once: true, passive: true }));
+  const again = () => {
+    if (stop || Math.abs(window.scrollY - y) < 2 || performance.now() > until) return;
+    window.scrollTo(0, y);
+    requestAnimationFrame(again);
+  };
+  requestAnimationFrame(again);
+}
 /** Change this entry's address (a tab, a step) without a new history entry. */
 export function replaceRoute(hash: string) {
   window.history.replaceState({ i: at }, '', hash);
@@ -157,8 +198,31 @@ export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   useEffect(() => {
     const on = () => setRoute(parseRoute(window.location.hash));
-    window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
+    moved.add(on);
+    return () => void moved.delete(on);
   }, []);
   return route;
+}
+
+/** A screen's own choices (a search, a sort order) kept in its address, without new history entries. */
+export function useAddress<T extends Record<string, string>>(defaults: T): [T, (part: Partial<T>) => void] {
+  const base = useRef(defaults);
+  const read = () => {
+    const q = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+    return Object.fromEntries(Object.entries(base.current).map(([k, v]) => [k, q.get(k) ?? v])) as T;
+  };
+  const [state, setState] = useState(read);
+  const path = useRef(window.location.hash.split('?')[0]);
+  useEffect(() => {
+    const on = () => window.location.hash.split('?')[0] === path.current && setState(read());
+    moved.add(on);
+    return () => void moved.delete(on);
+  }, []);
+  const change = (part: Partial<T>) => {
+    const next = { ...state, ...part }, q = new URLSearchParams();
+    for (const [k, v] of Object.entries(next)) if (v !== base.current[k]) q.set(k, v);
+    setState(next);
+    replaceRoute(path.current + (String(q) && `?${q}`));
+  };
+  return [state, change];
 }

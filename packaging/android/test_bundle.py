@@ -35,13 +35,23 @@ TAKE = """async ([pid, pause]) => new Promise((resolve) => {
     if (m.type === 'result' || m.type === 'error') { ws.close(); resolve({seen, result: m}); } };
   setTimeout(() => resolve({seen, timeout: true}), 30000); })"""
 
+PLAYED = """async (pid) => new Promise((resolve) => {
+  const ws = new WebSocket(`ws://${location.host}/ws/play`);
+  ws.onopen = () => ws.send(JSON.stringify({type: 'start', piece_id: pid, first_bar: 1, last_bar: 1, tempo_percent: 100,
+                                            hands: 'both', source: 'virtual', lead_in: 0.5}));
+  ws.onmessage = (e) => { const m = JSON.parse(e.data);
+    if (m.type === 'started') [60, 64, 67].forEach((pitch, i) => setTimeout(() => { ws.send(JSON.stringify({type: 'note', kind: 'on', pitch, velocity: 80}));
+      setTimeout(() => ws.send(JSON.stringify({type: 'note', kind: 'off', pitch, velocity: 0})), 200); }, 700 + i * 300));
+    if (m.type === 'result' || m.type === 'error') { ws.close(); resolve(m); } };
+  setTimeout(() => resolve({timeout: true}), 30000); })"""
+
 MIDI = """() => new Promise((resolve) => {
   window.PianalyticsAndroid = { midiInputs: () => JSON.stringify(['Stand-in Piano']),
     openMidi: (n) => { window.__opened = n; return ''; }, closeMidi: () => { window.__opened = null; } };
   const ws = new WebSocket(`ws://${location.host}/ws/play`); const inputs = [];
   ws.onopen = () => ws.send(JSON.stringify({type: 'listen', source: 'midi', port: 'Stand-in Piano'}));
   ws.onmessage = (e) => { const m = JSON.parse(e.data);
-    if (m.type === 'listening') { window.__pianalyticsMidi(0x90, 64, 90); window.__pianalyticsMidi(0x80, 64, 0); }
+    if (m.type === 'listening') { window.__pianalyticsMidi(0xB0, 64, 127); window.__pianalyticsMidi(0x90, 64, 90); window.__pianalyticsMidi(0x80, 64, 0); }
     if (m.type === 'input') inputs.push([m.kind, m.pitch, m.velocity]);
     if (inputs.length === 2) { ws.close(); resolve({inputs, opened: window.__opened}); } };
   setTimeout(() => resolve({inputs, timeout: true}), 10000); })"""
@@ -89,16 +99,32 @@ def main() -> None:
         r = take.get("result", {})
         check("paused" in take["seen"] and "resumed" in take["seen"] and r.get("progress", {}).get("gated_run") is False,
               "a paused take resumes, and counts as practice")
+        check(r.get("take_id") is None, "the simulated pianist's takes are not kept")
+        played = page.evaluate(PLAYED, pid)
+        check(bool(played.get("take_id")), "a take played on the on-screen keys is kept")
 
         page.wait_for_timeout(800)  # the page saves the data folder a moment after a change
         page.reload()
         page.wait_for_selector("#pianalytics-boot", state="detached", timeout=120000)
         takes = page.evaluate(f"async () => (await (await fetch('/api/pieces/{pid}/takes')).json()).takes.length")
-        check(takes == 2, f"after a reload the piece and its {takes} takes are still there")
+        check(takes == 1, f"after a reload the piece and its take are still there ({takes})")
 
         m = page.evaluate(MIDI)
         check(m.get("inputs") == [["on", 64, 90], ["off", 64, 0]] and m.get("opened") == "Stand-in Piano",
               "USB MIDI: notes from the Android shell reach the server")
+
+        # a picture for the profile: the page can only load it through fetch(), so it is shown from a blob
+        page.evaluate("""async () => { const c = document.createElement('canvas'); c.width = c.height = 32; c.getContext('2d').fillRect(0, 0, 32, 32);
+          const b = await new Promise((r) => c.toBlob(r, 'image/png')); await fetch('/api/profile/avatar', {method: 'PUT', headers: {'content-type': 'image/png'}, body: b}); }""")
+        page.goto(base + "/#/profile")
+        page.reload()
+        page.wait_for_selector("#pianalytics-boot", state="detached", timeout=120000)
+        page.wait_for_function("() => [...document.querySelectorAll('.avatar img, .avatar')].some((e) => /blob:/.test(e.src || e.style.backgroundImage))", timeout=10000)
+        check(True, "the profile picture shows")
+        for screen in ("", "library", "skills", "skills/free", "skills/sight", "progress", "settings", f"play/{pid}", f"learn/{pid}"):
+            page.goto(f"{base}/#/{screen}")
+            page.wait_for_timeout(700)
+        check(page.locator("canvas").count() > 0, "every screen opens")
         browser.close()
     check(not errors, "no errors in the page" + (": " + "; ".join(errors) if errors else ""))
     server.shutdown()

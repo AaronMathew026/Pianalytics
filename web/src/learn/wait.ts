@@ -28,6 +28,7 @@ export function groupChords(notes: TimelineNote[], eps = CHORD_EPS): Group[] {
 export type WaitVerdict =
   | { kind: 'hit'; advanced: boolean } // a right key; advanced when it completed the chord
   | { kind: 'wrong' } // a key that is not in this chord
+  | { kind: 'apart' } // the chord's keys, but one after another: to be played again, together
   | { kind: 'ignored' }; // a key already played in this chord, or the previous chord's key again, or after the end
 
 export class WaitSession {
@@ -38,10 +39,16 @@ export class WaitSession {
   private missedFirstTry: boolean[];
   private played: boolean[]; // chords the learner really played, rather than scrolled past
   private movedOn = -Infinity;
+  private down = new Set<number>();
+  private since = 0; // when the first key of this chord went down
   /** wrong keys since the last right one */
   stuck = 0;
 
-  constructor(notes: TimelineNote[]) {
+  /** ``together``: ms within which a chord's keys must go down, unless they are all held; null: in any time. */
+  constructor(
+    notes: TimelineNote[],
+    private together: number | null = null,
+  ) {
     this.groups = groupChords(notes);
     this.missedFirstTry = this.groups.map(() => false);
     this.played = this.groups.map(() => false);
@@ -74,12 +81,19 @@ export class WaitSession {
   /** ``at``: when, in milliseconds; without it any repeat of the previous chord is forgiven. */
   noteOn(pitch: number, at?: number): WaitVerdict {
     const g = this.current;
+    this.down.add(pitch);
     if (!g) return { kind: 'ignored' };
     if (g.pitches.has(pitch)) {
       if (this.struck.has(pitch)) return { kind: 'ignored' };
+      if (!this.struck.size) this.since = at ?? 0;
       this.struck.add(pitch);
       this.stuck = 0;
       if (this.struck.size < g.pitches.size) return { kind: 'hit', advanced: false };
+      if (this.together !== null && at !== undefined && at - this.since > this.together && ![...g.pitches].every((p) => this.down.has(p))) {
+        this.struck.clear();
+        this.missedFirstTry[this.index] = true;
+        return { kind: 'apart' };
+      }
       this.played[this.index++] = true;
       this.struck.clear();
       this.movedOn = at ?? Infinity;
@@ -91,6 +105,20 @@ export class WaitSession {
     this.stuck++;
     this.missedFirstTry[this.index] = true;
     return { kind: 'wrong' };
+  }
+
+  /** The rest of this chord was played for the learner: it counts neither for nor against. */
+  shown() {
+    if (!this.current) return;
+    this.played[this.index] = false;
+    this.missedFirstTry[this.index] = true;
+    this.struck.clear();
+    this.stuck = 0;
+    this.index++;
+  }
+
+  noteOff(pitch: number) {
+    this.down.delete(pitch);
   }
 
   /** Skip the current chord (the "Show me" help plays it for you); it counts as not first time. */
@@ -122,9 +150,9 @@ export class WaitSession {
     this.played = this.groups.map(() => false);
   }
 
-  /** Chords right first time, out of the chords played. */
+  /** Notes right first time, out of the notes played. */
   firstTry(): { clean: number; total: number } {
-    const total = this.played.filter(Boolean).length;
-    return { clean: this.played.filter((p, i) => p && !this.missedFirstTry[i]).length, total };
+    const notes = (ok: (i: number) => boolean) => this.groups.reduce((n, g, i) => n + (this.played[i] && ok(i) ? g.notes.length : 0), 0);
+    return { clean: notes((i) => !this.missedFirstTry[i]), total: notes(() => true) };
   }
 }

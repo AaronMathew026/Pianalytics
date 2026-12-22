@@ -185,6 +185,14 @@ export const KEYS_SPAN = 17;
 /** The letter on the computer keyboard for each semitone above the C under A. */
 export const KEY_LETTER = Object.entries(KEYMAP).reduce<string[]>((a, [code, n]) => ((a[n] = code === 'Semicolon' ? ';' : code === 'Quote' ? "'" : code.slice(3)), a), []);
 
+/** The most of these notes the computer keyboard can play without moving its octave, from 0 to 1. */
+export function coverage(pitches: number[]): number {
+  if (!pitches.length) return 1;
+  let best = 0;
+  for (let c = 24; c <= 96; c += 12) best = Math.max(best, pitches.filter((p) => p >= c && p <= c + KEYS_SPAN).length);
+  return best / pitches.length;
+}
+
 /** Whether the keyboard belongs to what has the focus: a text field, a menu, a dialog. A slider or a tick box does not. */
 export const isTyping = (t: EventTarget | null) =>
   !!document.querySelector('dialog[open]') || (t instanceof Element && !!t.closest('textarea, select, [contenteditable], input:not([type=range]):not([type=checkbox])'));

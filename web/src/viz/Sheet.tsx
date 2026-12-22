@@ -24,6 +24,7 @@ function vexNotes(syms: Sym[], hand: 'R' | 'L', fifths: number, minor: boolean) 
     const keys = s.pitches.map((p) => ((n) => `${n.letter.toLowerCase()}${n.accidental}/${n.octave}`)(spell(p, fifths, minor)));
     const n = new StaveNote({ keys: keys.length ? keys : [key], duration: duration + (keys.length ? '' : 'r'), dots, clef, autoStem: keys.length > 0 });
     if (dots) Dot.buildAndAttach([n], { all: true });
+    if (s.ids.length) n.setAttribute('id', `n${s.ids[0]}`);
     return n;
   });
 }
@@ -136,7 +137,7 @@ function System({ measures, fifths, minor, width, first, last, sigs, onDrawn, on
   );
 }
 
-export default function Sheet({ score, firstBar, lastBar, hands, position, onSeek }: { score: ScoreJson; firstBar: number; lastBar: number; hands: 'both' | 'L' | 'R'; /** the place in the score, in its own seconds */ position: () => number; onSeek: (scoreTime: number) => void }) {
+export default function Sheet({ score, firstBar, lastBar, hands, position, onSeek, marks, note = true }: { score: ScoreJson; firstBar: number; lastBar: number; hands: 'both' | 'L' | 'R'; /** the place in the score, in its own seconds */ position: () => number; onSeek: (scoreTime: number) => void; /** how each note went, by its id: good, early, late or miss */ marks?: Map<number, string>; /** say below that it was worked out */ note?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -167,7 +168,36 @@ export default function Sheet({ score, firstBar, lastBar, hands, position, onSee
   }, [measures, width]);
   const sigs = useMemo(() => new Set(measures.filter((m, i) => i === 0 || m.numerator !== measures[i - 1].numerator || m.denominator !== measures[i - 1].denominator).map((m) => m.number)), [measures]);
   const places = useRef(new Map<number, Anchors>());
-  const drawn = useMemo(() => (list: Anchors[]) => list.forEach((a) => places.current.set(a.bar, a)), []);
+  // a chord is marked by the worst of its notes; a missed one also gets a cross, so colour is not the only sign
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
+  const paint = useMemo(
+    () => () => {
+      const el = box.current;
+      if (!el) return;
+      for (const m of measures)
+        for (const s of [...m.hands.R, ...m.hands.L]) {
+          const g = s.ids.length ? el.querySelector<SVGGElement>(`[id="vf-n${s.ids[0]}"]`) : null;
+          if (!g) continue;
+          const said = s.ids.map((id) => marksRef.current?.get(id)).filter(Boolean) as string[];
+          const mark = ['miss', 'early', 'late', 'good'].find((v) => said.includes(v)) ?? '';
+          if ((g.dataset.mark ?? '') === mark) continue;
+          g.dataset.mark = mark;
+          g.querySelector('.cross')?.remove();
+          if (mark !== 'miss') continue;
+          const b = g.getBBox(), t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          t.setAttribute('class', 'cross');
+          t.setAttribute('x', String(b.x + b.width / 2));
+          t.setAttribute('y', String(b.y - 4));
+          t.setAttribute('text-anchor', 'middle');
+          t.textContent = '×';
+          g.append(t);
+        }
+    },
+    [measures],
+  );
+  useEffect(paint, [paint, marks]);
+  const drawn = useMemo(() => (list: Anchors[]) => (list.forEach((a) => places.current.set(a.bar, a)), paint()), [paint]);
 
   // the playhead: a line over the current system, which is scrolled into view as it changes
   useEffect(() => {
@@ -188,7 +218,7 @@ export default function Sheet({ score, firstBar, lastBar, hands, position, onSee
       const [t0, x0] = a.points[i - 1], [t1, x1] = a.points[i] ?? a.points[a.points.length - 1];
       line.style.transform = `translate(${x0 + ((x1 - x0) * (at - t0)) / Math.max(1, t1 - t0)}px, ${sys * HEIGHT + 14}px)`;
       if (sys !== last) {
-        const smooth = last >= 0 && document.documentElement.dataset.motion !== 'off';
+        const smooth = last >= 0 && document.documentElement.dataset.motion === 'full' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         el.scrollTo({ top: Math.max(0, sys * HEIGHT - (el.clientHeight - HEIGHT) / 3), behavior: smooth ? 'smooth' : 'auto' });
         last = sys;
       }
@@ -227,7 +257,7 @@ export default function Sheet({ score, firstBar, lastBar, hands, position, onSee
           ))}
         </div>
       )}
-      <p className="sheet-note">Written out from the MIDI file. Values and note names are worked out from the timing and the key.</p>
+      {note && <p className="sheet-note">Written out from the MIDI file. Values and note names are worked out from the timing and the key.</p>}
     </div>
   );
 }

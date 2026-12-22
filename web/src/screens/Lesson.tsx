@@ -17,7 +17,7 @@ import { eventText, TimeStep } from '../learn/TimeStep';
 import { refreshProfile } from '../me';
 import { TOUCH } from '../platform';
 import { updateSettings, useSettings } from '../prefs';
-import { learnHref, leaveTo, navigate, pieceHref, type Drill } from '../router';
+import { goBack, learnHref, leaveTo, navigate, pieceHref, type Drill } from '../router';
 import { endSession, nextInSession, useSession } from '../session';
 import { BackButton, Kbd, LoadError, Loading, StepMark, useLoad } from '../ui';
 import { AudioStatus, PlayBar } from '../viz/PlayBar';
@@ -205,7 +205,8 @@ function Lesson({ course, sectionId, startStep, drill }: { course: Course; secti
   };
   const exit = () => {
     endSession();
-    if (drill) leaveTo(session ? '#/' : learnHref(piece.id, gs.id));
+    if (drill && session) leaveTo('#/');
+    else if (drill) goBack(learnHref(piece.id, gs.id)); // to the lesson, or to Progress, where it was opened
     else leaveTo(pieceHref(piece.id));
   };
   async function begin() {
@@ -340,7 +341,7 @@ function Lesson({ course, sectionId, startStep, drill }: { course: Course; secti
       {ctx && intro && <IntroStage ctx={ctx} steps={steps} onStart={() => void begin()} />}
       {ctx && step.kind === 'notes' && <NotesStep key={step.id} ctx={ctx} step={step} onFinished={record} onNext={next} />}
       {ctx && step.kind === 'time' && (
-        <TimeStep key={step.id} ctx={ctx} step={step} drill={drill ? { target: session ? drill.tempo : 100, session } : undefined} onResult={record} onNext={next} />
+        <TimeStep key={step.id} ctx={ctx} step={step} drill={drill ? { target: session ? drill.tempo : 100, session } : undefined} locked={progress?.status === 'locked'} onResult={record} onNext={next} />
       )}
       <ModeDialog open={modeOpen} pieceId={piece.id} section={gs} initial={mode} onClose={() => setModeOpen(false)} onSaved={setLesson} />
     </div>
@@ -501,6 +502,8 @@ function DoneInfo(props: {
           ? 'One clean run at full tempo is done. Another, on a different day, masters it.'
           : 'Two clean runs at full tempo, on different days, master it.';
   const missing = steps.filter((s) => !doneIds.includes(s.id));
+  const after = props.course.guide.sections[props.course.guide.sections.indexOf(g) + 1];
+  const opens = after && !clean && p?.status === 'learning' && p.rung === 50 ? ` A clean run of the whole section opens ${barsWord(after.first_bar, after.last_bar).toLowerCase()}.` : '';
   return (
     <div className="studio-body">
       <div className="inner pop-in">
@@ -510,6 +513,7 @@ function DoneInfo(props: {
         <h2 className="info-title">{!all ? 'The end of the section' : clean ? 'A clean run of the whole section' : 'Section finished'}</h2>
         <p className="muted">
           {barsWord(g.first_bar, g.last_bar)}. {!all ? `${plural(missing.length, 'step')} still to do.` : nextText}
+          {opens}
         </p>
         {events.length > 0 && <p className="good-text">{[...new Set(events.map(eventText))].join('. ')}</p>}
         <ul className="done-list list">

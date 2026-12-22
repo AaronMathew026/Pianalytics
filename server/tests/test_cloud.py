@@ -300,6 +300,19 @@ def test_signing_out_keeps_what_is_here(two):
         a.sync()
 
 
+def test_another_account_is_asked_before_the_practice_here_is_joined_to_it(two):
+    a, _ = two
+    asyncio.run(a.cloud.sign_out())
+    a.sign_in()  # the same person again: nothing to ask
+    asyncio.run(a.cloud.sign_out())
+    other = ("piano.example.ts.net:8444", "robert", "a-long-password", False)
+    with pytest.raises(CloudError) as e:
+        asyncio.run(a.cloud.sign_in(*other))
+    assert (e.value.status, e.value.code) == (409, "other_account") and "clara" in str(e.value)
+    assert asyncio.run(a.cloud.status())["signed_in"] is False
+    assert asyncio.run(a.cloud.sign_in(*other, add=True))["signed_in"] is True
+
+
 @pytest.mark.parametrize("typed,origin", [("box.tail.ts.net:8444", "https://box.tail.ts.net:8444"), (" https://box.ts.net/ ", "https://box.ts.net"),
                                           ("http://127.0.0.1:8799", "http://127.0.0.1:8799")])
 def test_server_addresses(typed, origin):

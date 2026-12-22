@@ -3,6 +3,7 @@ import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, type BuildChoice, type ClaudeInfo, type UploadResult } from '../api';
 import { plural } from '../format';
+import { dataChanged } from '../fresh';
 import { IN_APP } from '../platform';
 import { navigate, pieceHref } from '../router';
 import { Modal, toast } from '../ui';
@@ -10,7 +11,6 @@ import { CourseModelFields, FullCourseSteps, initialModels, trimModels } from '.
 
 let pending: File[] | null = null;
 const listeners = new Set<() => void>();
-const changed = new Set<() => void>();
 function set(files: File[] | null) {
   pending = files;
   listeners.forEach((f) => f());
@@ -22,16 +22,6 @@ export function addFiles(list: FileList | null) {
   const left = all.length - midi.length;
   if (left) toast(midi.length ? `Left out ${plural(left, 'file')} that ${left === 1 ? 'is' : 'are'} not MIDI` : 'Only MIDI files (.mid or .midi) can be added', !midi.length);
   if (midi.length) set(midi);
-}
-/** Runs after files were added, wherever that happened. */
-export function useFilesAdded(fn: () => void) {
-  const ref = useRef(fn);
-  ref.current = fn;
-  useEffect(() => {
-    const f = () => ref.current();
-    changed.add(f);
-    return () => void changed.delete(f);
-  }, []);
 }
 
 const NO_CLAUDE: ClaudeInfo = { available: false, planner: { enabled: false, model: null }, generator: { enabled: false, model: null } };
@@ -113,7 +103,7 @@ function AddDialog({ files, onClose }: { files: File[] | null; onClose: () => vo
       }
     }
     setBusy(null);
-    changed.forEach((f) => f());
+    dataChanged();
     if (out.length === 1 && out[0].ok) {
       toast(`${out[0].name}: ${out[0].text}`);
       onClose();
@@ -124,7 +114,7 @@ function AddDialog({ files, onClose }: { files: File[] | null; onClose: () => vo
   const n = files?.length ?? 0;
   const full = claude?.available ?? false;
   return (
-    <Modal open={!!files} onClose={() => !busy && onClose()} title={rows ? 'Added to your library' : n > 1 ? `Add ${n} pieces` : 'Add a piece'} wide={!rows}>
+    <Modal open={!!files} onClose={() => !busy && onClose()} title={rows ? outcome(rows) : n > 1 ? `Add ${n} pieces` : 'Add a piece'} wide={!rows}>
       {rows ? (
         <>
           <ul className="list">
@@ -197,6 +187,11 @@ function AddDialog({ files, onClose }: { files: File[] | null; onClose: () => vo
       )}
     </Modal>
   );
+}
+
+function outcome(rows: Row[]): string {
+  const ok = rows.filter((r) => r.ok).length;
+  return ok === rows.length ? 'Added to your library' : ok ? `Added ${ok} of ${rows.length}` : 'Nothing was added';
 }
 
 function added(r: UploadResult): string {

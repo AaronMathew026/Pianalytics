@@ -2,14 +2,14 @@
 import { isMinor, signature, spell } from '../viz/notation';
 
 export type Rng = () => number;
-const pick = <T>(a: readonly T[], r: Rng) => a[Math.min(a.length - 1, Math.floor(r() * a.length))];
+export const pick = <T>(a: readonly T[], r: Rng) => a[Math.min(a.length - 1, Math.floor(r() * a.length))];
 export const pc = (p: number) => ((p % 12) + 12) % 12;
 const pretty = (s: string) => s.replace(/#/g, '♯').replace(/b/g, '♭');
 
 /** Keys in the order of the circle of fifths, easiest first. */
 export const MAJOR_KEYS = ['C', 'G', 'F', 'D', 'Bb', 'A', 'Eb', 'E', 'Ab', 'B', 'Db', 'F#'] as const;
 export const MINOR_KEYS = ['A', 'E', 'D', 'B', 'G', 'F#', 'C', 'C#', 'F', 'G#', 'Bb', 'Eb'] as const;
-const PC: Record<string, number> = { C: 0, 'C#': 1, Db: 1, D: 2, Eb: 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, Ab: 8, A: 9, Bb: 10, B: 11 };
+export const PC: Record<string, number> = { C: 0, 'C#': 1, Db: 1, D: 2, Eb: 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, Ab: 8, A: 9, Bb: 10, B: 11 };
 
 // -- scales, arpeggios and chords -------------------------------------------------------------------------------------
 export const PATTERNS = {
@@ -123,6 +123,12 @@ export const EAR = {
   echo: { label: 'Play it back', about: 'A short tune. Play the same notes on your keys.', levels: [3, 4, 6] },
 } as const;
 export type EarKind = keyof typeof EAR;
+/** One choice as it sounds from a given lowest note: to hear them all side by side. */
+export const sample = (kind: EarKind, choice: string, low: number): number[][] =>
+  kind === 'chords' ? [QUALITY[choice].map((x) => x + low)] : [[low], [low + Number(Object.keys(INTERVALS).find((n) => INTERVALS[Number(n)] === choice))]];
+/** What there is to tell apart at a level. */
+export const choicesOf = (kind: EarKind, level: number): string[] =>
+  kind === 'intervals' ? EAR.intervals.levels[level].map((x) => INTERVALS[x]) : kind === 'chords' ? [...EAR.chords.levels[level]] : [];
 const QUALITY: Record<string, number[]> = {
   Major: [0, 4, 7], Minor: [0, 3, 7], Diminished: [0, 3, 6], Augmented: [0, 4, 8], 'Dominant seventh': [0, 4, 7, 10], 'Major seventh': [0, 4, 7, 11], 'Minor seventh': [0, 3, 7, 10],
 };

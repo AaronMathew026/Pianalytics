@@ -33,7 +33,7 @@ class LessonPrefs(_Strict):
     # notes: note by note through each mini-section, then the whole section note by note; no timing
     path: Literal["guided", "chunks", "section", "notes"] = "guided"
     chunk_bars: Literal[0, 1, 2, 4] = Field(0, description="0: the course's own mini-sections")
-    hands: Literal["together", "separate"] = Field("together", description="separate: right, left, then both, note by note")
+    hands: Literal["together", "separate"] = Field("separate", description="separate: right, left, then both, note by note")
     tempo: Literal[50, 70, 100] = Field(50, description="tempo-ladder rung for the mini-sections played in time")
 
 

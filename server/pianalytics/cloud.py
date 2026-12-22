@@ -42,8 +42,9 @@ BATCH_BYTES, BATCH_RECORDS = 4 * 1024 * 1024, 200
 
 
 class CloudError(RuntimeError):
-    def __init__(self, message: str, status: int = 0):
+    def __init__(self, message: str, status: int = 0, code: str | None = None):
         super().__init__(message)
+        self.code = code
         self.status = status  # 0: the server could not be reached
 
 
@@ -343,8 +344,12 @@ class Cloud:
         return {"signed_in": bool(a.get("token")), "server": a.get("server"), "username": a.get("username"), "account": a.get("account"),
                 "last_sync": a.get("last_sync"), "syncing": self._lock.locked(), "error": self.error}
 
-    async def sign_in(self, server: str, username: str, password: str, create: bool) -> dict:
+    async def sign_in(self, server: str, username: str, password: str, create: bool, add: bool = False) -> dict:
+        """``add``: the person has said that the practice on this device, from another account, may go into this one."""
         server = clean_server(server)
+        last = (await run_in_threadpool(self.store.cloud)).get("last")
+        if last and not add and (last["server"], last["username"]) != (server, username.strip().lower()):
+            raise CloudError(f"this device holds {last['username']}'s practice", 409, "other_account")
         await self.check(server)
         body = {"username": username.strip().lower(), "password": password, "device": _device()}
         if create:
@@ -601,7 +606,7 @@ def register_cloud(app: FastAPI, store: Store, teacher: Teacher, request=http) -
             return await coro
         except CloudError as exc:
             status = exc.status if exc.status in (401, 403, 404, 409, 413, 415, 422, 429, 507) else 502
-            raise HTTPException(status, str(exc)) from None
+            raise HTTPException(status, {"code": exc.code, "message": str(exc)} if exc.code else str(exc)) from None
 
     @app.get("/api/cloud")
     async def status():
@@ -616,9 +621,9 @@ def register_cloud(app: FastAPI, store: Store, teacher: Teacher, request=http) -
 
     @app.post("/api/cloud/sign-in")
     async def sign_in(body: dict = Body(...)):
-        """``{"server", "username", "password", "create"?: bool}``. The password is passed on and not kept."""
+        """``{"server", "username", "password", "create"?: bool, "add"?: bool}``. The password is passed on and not kept."""
         return await run(cloud.sign_in(str(body.get("server", "")), str(body.get("username", "")), str(body.get("password", "")),
-                                       bool(body.get("create"))))
+                                       bool(body.get("create")), bool(body.get("add"))))
 
     @app.post("/api/cloud/sign-out")
     async def sign_out():

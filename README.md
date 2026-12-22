@@ -12,6 +12,8 @@
   <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#learning-a-piece">Learning a piece</a> ·
+  <a href="#exercises">Exercises</a> ·
+  <a href="#accounts-on-your-own-server">Accounts</a> ·
   <a href="#run-it-from-source">Run from source</a> ·
   <a href="#claude-code">Claude Code</a> ·
   <a href="BUILD.md">Build and test</a>
@@ -19,15 +21,18 @@
 
 ---
 
-Pianalytics is a piano teacher for the computer or phone next to your digital piano. You import a MIDI
-file. Pianalytics splits the piece into sections, finds the hard bars and says why they are hard. Then it
-teaches the piece one section at a time:
+Pianalytics is a piano teacher for the computer or phone next to your digital piano. Pick one of twelve
+starter pieces or bring your own MIDI file. Pianalytics splits the piece into sections, finds the hard bars
+and says why they are hard. Then it teaches the piece one section at a time:
 
-- falling notes to watch
-- live play-along scoring from the piano's USB MIDI output
+- falling notes or sheet music to follow
+- live scoring from the piano's USB MIDI output
 - a coach that names the bar that went wrong and what to drill
 - a tempo ladder (50%, 70%, then 100%)
 - spaced reviews, so mastered sections stay mastered
+- sight reading, ear training, scales and free play
+- a practice calendar, goals and achievements
+- optional accounts on your own server, so every device shares one library
 
 ## How it works
 
@@ -35,12 +40,20 @@ teaches the piece one section at a time:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/readme/screens/course.png" alt="A course page: three sections, the first ticked as already complete"></td>
-    <td width="50%"><img src="docs/readme/screens/lesson.png" alt="A lesson step: note by note, with the play bar above the falling notes"></td>
+    <td width="50%"><img src="docs/readme/screens/today.png" alt="The Today page: the section to practise next, the daily goal and the week"></td>
+    <td width="50%"><img src="docs/readme/screens/course.png" alt="A course page: the piece's sections with their progress"></td>
   </tr>
   <tr>
-    <td><b>The course page.</b> Each section is listed like a topic in a course, with its steps, its takes and its progress. Already know a section? Tick it as complete.</td>
-    <td><b>The lesson.</b> In note by note, the music waits for the lit keys. The play bar on top pauses, rewinds and scrubs.</td>
+    <td><b>Today.</b> What to practise next, your daily goal, the week so far and the sections due for review.</td>
+    <td><b>The course.</b> Each section with its steps, its takes and its progress. Already know a section? Mark it as known.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/readme/screens/lesson.png" alt="A lesson step: note by note, the next keys lit"></td>
+    <td width="50%"><img src="docs/readme/screens/sheet.png" alt="The player showing sheet music"></td>
+  </tr>
+  <tr>
+    <td><b>The lesson.</b> Note by note, the music waits for the lit keys. In time, every note is judged.</td>
+    <td><b>The player.</b> Falling notes or sheet music, a metronome, a loop that speeds up, and transposition.</td>
   </tr>
 </table>
 
@@ -66,18 +79,20 @@ No piano yet? Pick **Computer keyboard** (on-screen keys on a phone) or **Simula
 
 ## Learning a piece
 
-**1. Upload a MIDI file** (Library, then **Upload MIDI**) and choose:
+**1. Add a piece.** Open **Library** and choose **Starter pieces**, or **Add MIDI files** (you can also drop
+files anywhere in the app). For your own files, choose how the course is made:
 
 | Full AI course | Quick guide |
 |---|---|
 | Claude Code builds the course in the background, in two steps. **Plan** splits the piece at phrase endings and decides how to teach each section. **Generate** writes the guide: fingering, drills, an introduction to each section and a tip for every mini-section. | Built on your device from the notes alone (density, runs, leaps and stretches). It is ready at once and costs nothing. You can build the Full AI course later. |
 
 **2. Choose how to learn each section.** Each section has its own teaching mode. You choose it the first
-time you open the section, and you can change it at any time with ⚙.
+time you open the section, and you can change it at any time from the lesson or the course page.
 
 <p align="center"><img src="docs/readme/modes.svg" width="100%" alt="The four teaching modes"></p>
 
-- **Note by note:** the next keys light up and nothing moves until you play them. A wrong key turns red.
+- **Note by note:** the next keys light up and nothing moves until you play them. A wrong key turns red. You
+  can learn the right hand, then the left, then both.
 - **In time:** a scored take with a count-in. Each note is judged as one of:
   - good (within 60 ms)
   - early or late (60 to 120 ms)
@@ -94,8 +109,8 @@ A clean run of the whole section (95% of notes, steady timing, at the tempo) mov
 first clean run also opens the next section. Clean runs at 100% on two different days master the
 section, and it comes back for review after 1, 3 and 7 days.
 
-If you can already play a section, **tick it as complete** from its number or its card. It counts as
-mastered and opens the next section. Untick it to put its earlier progress back.
+If you can already play a section, choose **Mark as known** on the course page. It counts as mastered and
+opens the next section. You can undo it, which puts its earlier progress back.
 
 ### The play bar
 
@@ -120,18 +135,50 @@ During a take, the play bar pauses and resumes it:
 | `←` `→` | skip 5 seconds | | `B` | back a step |
 | `Enter` | continue | | `Esc` | save and exit |
 
-<p align="center"><img src="docs/readme/screens/player.png" width="80%" alt="The player: the play bar above the falling notes"></p>
+### The player
 
-**Play** (on every piece in the Library) plays the file on the sampled grand piano, with the falling notes.
-You can:
+**Listen** (on every piece) plays the file on a sampled grand piano. You can:
 
+- follow falling notes or sheet music
 - set the tempo from 25 to 150%
 - play either hand alone
-- loop a section
+- loop any bars, and have each pass go 5% faster
+- turn on a metronome, or transpose the piece
 - replay any saved take over the score
 
-**Recap** sums up the last seven days: your hardest bars, your accuracy trend, what you mastered, and what
-to do next week.
+Sheet music is worked out from the MIDI file: rhythms are rounded to the beat, and notes are spelled from the
+key. It is hidden, with the reason, when a file was played too freely to be written down.
+
+## Exercises
+
+| | |
+|---|---|
+| **Free play** | Names the chords you play, and records what you play into your library. |
+| **Sight reading** | Fresh lines in five levels, from five notes in one hand to both hands. |
+| **Ear training** | Intervals, chords, and short phrases to play back. |
+| **Scales and chords** | Scales, arpeggios and chords in every key, with fingering, one hand or both. |
+
+## Progress and settings
+
+**Progress** shows your practice days, your accuracy, the bars that go wrong most often, achievements, and what
+to do next. The Today page can put together a session: reviews first, then new bars.
+
+**Settings** covers the theme, background, accent and text size, the colours of the two hands, how the falling
+notes look, the daily goal, and how your piano is read:
+
+- **Note detection:** filters out key bounce and ghost touches, ends notes that hang, reads the sustain
+  pedal, and connects again when the piano is switched back on.
+- **Delay test:** tap along with a click, and scoring allows for your setup's delay.
+
+## Accounts on your own server
+
+An account is optional: without one, everything stays on the device. With one, your pieces, courses, progress,
+settings, profile picture and banner are the same on every device, you can share pieces, and compare practice
+with the other people on your server.
+
+There is no public Pianalytics service. The account server, Pianalytics Server, runs on your own machine and
+answers only devices on your [Tailscale](https://tailscale.com) network. It is a separate program and is not
+published yet. Sign in from **Your profile** with the address it gives you.
 
 ## Run it from source
 
@@ -183,7 +230,6 @@ It runs with no tools and no saved session, and its JSON output is checked again
   Full AI course** on a course page.
 - on every upload where no choice is made (for example, through the API), but only if Settings turns the
   generator role on. The Plan step uses a model only if the planner role is on too.
-- once when you open the weekly recap, if you have practised since it was last written.
 
 It never runs during play. If the Plan step fails, the course is written from a rule-based plan. If the
 Generate step fails, the quick guide stays. Either way the app carries on.

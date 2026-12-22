@@ -19,15 +19,15 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
-from .analysis import bar_features, bar_heat, build_fallback_guide
+from .analysis import RULES, bar_features, bar_heat, build_fallback_guide
 from .claude_worker import (GUIDE_TIMEOUT_S, PLAN_TIMEOUT_S, RECAP_SCHEMA, RECAP_TIMEOUT_S, ClaudeError, claude_binary,
                             guide_output_schema, guide_prompt, plan_output_schema, plan_prompt, recap_prompt, run_claude)
 from .course_plan import CoursePlan, PlanError, build_fallback_plan, check_guide_follows_plan, validate_plan
 from .coach import coach, update_streaks
-from .gamify import take_score, xp_for_take
+from .gamify import enough, take_score, xp_for_take
 from .guide import Guide, GuideError, validate_guide
 from .lesson import SectionLesson, load_state
-from .mastery import LADDER, SectionState, Thresholds, apply_run, check_run, initial_states, mark_known, unlock_next
+from .mastery import LADDER, RunCheck, SectionState, Thresholds, apply_run, check_run, initial_states, mark_known, unlock_next
 from .planner import plan_session
 from .progress import CourseProgress
 from .recap import weekly_recap
@@ -94,11 +94,21 @@ class Teacher:
             row = self.store.guide(piece_id)
             if row is not None and row["content"] is not None:
                 try:
-                    return validate_guide(row["content"], sha256=piece.sha256, bars=piece.bars)
+                    stored = validate_guide(row["content"], sha256=piece.sha256, bars=piece.bars)
+                    if row["generator"] != "fallback" or row["status"] != "done" or row["model"] == RULES:
+                        return stored
+                    # a quick guide by an older version: its tips and fingering are worked out again; its sections
+                    # must be the same ones, or the progress in them would be lost
+                    guide = build_fallback_guide(self.store.score(piece_id), piece.sha256, piece.source_file)
+                    layout = [[(s.id, s.first_bar, s.last_bar) for s in g.sections] for g in (stored, guide)]
+                    guide = guide if layout[0] == layout[1] else stored
+                    self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="fallback", model=RULES)
+                    self._store_sections(piece_id, guide)
+                    return guide
                 except GuideError:
                     log.warning("stored guide for %s is invalid; rebuilding", piece_id)
             guide = build_fallback_guide(self.store.score(piece_id), piece.sha256, piece.source_file)
-            self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="fallback", model=None)
+            self.store.set_guide(piece_id, "done", guide=guide.model_dump(mode="json"), generator="fallback", model=RULES)
             self._store_sections(piece_id, guide)
         if queue_model:
             self.queue_course(piece_id)
@@ -348,6 +358,8 @@ class Teacher:
         summary = take["summary"]
         if meta.get("source") == "simulator":
             return self._demo(guide, passage, score, summary)
+        if not enough(summary):
+            return self._demo(guide, passage, score, summary) | {"demo": False, "too_little": True}
         th = self._thresholds()
         try:
             section = guide.section_for_bar(passage.first_bar)
@@ -360,6 +372,8 @@ class Teacher:
                  and passage.hands == "both" and int(passage.tempo_percent) in LADDER and not meta.get("paused") and not take.get("stopped_early"))
         target_bpm = passage.take_bpm(score)
         check = check_run(summary, target_bpm, th)
+        if take.get("stopped_early"):
+            check = RunCheck(False, [*check.reasons, "stopped before the end"])
         with self._take_lock:
             streaks = update_streaks(self.store.coach_streaks(piece_id), summary, passage.beat_seconds(score))
             self.store.save_coach_streaks(piece_id, streaks)
@@ -432,7 +446,11 @@ class Teacher:
     # -- plan and recap ----------------------------------------------------------------------------------
     def plan(self, piece_id: str) -> dict:
         guide = self.guide(piece_id)
-        return plan_session(guide, self.states(piece_id, guide), self.store.takes(piece_id), self.today())
+        notes = self.store.score(piece_id).notes
+
+        def two_hands(first: int, last: int) -> bool:
+            return len({n.hand for n in notes if first <= n.bar <= last}) > 1
+        return plan_session(guide, self.states(piece_id, guide), self.store.takes(piece_id), self.today(), two_hands)
 
     def recap(self, piece_id: str, voice: bool = False) -> dict:
         guide = self.guide(piece_id)

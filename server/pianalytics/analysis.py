@@ -3,7 +3,7 @@
 It measures each bar (density, fast stepwise runs, leaps, chords and stretches, 3-against-2, repeated
 notes, independent hand rhythms), splits the piece into 4-16 bar sections at the strongest phrase
 boundaries with dynamic programming, then picks each section's two or three biggest problems, writes a
-drill for each, suggests fingering with simple rules (scale thumb-crossings, chord shapes) and fills in
+drill for each, works out fingering (fingering.py) and fills in
 the 50/70/100% tempo ladder. Deterministic: the same MIDI gives the same guide.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from .fingering import chord_fingering, line_fingering, pass_tip
 from .guide import LADDER_PERCENTS, MAX_CHUNK_BARS, MAX_SECTION_BARS, MIN_SECTION_BARS, Guide, validate_guide
 from .score import Note, Score
 from .theory import midi_note_to_name
@@ -254,7 +255,7 @@ def _chunk_tip(score: Score, feats: list[BarFeatures], first: int, last: int) ->
 
 def _intro(first: int, last: int, chunks: list[tuple[int, int]], cands: list["_Candidate"]) -> str:
     size = "a bar" if all(a == b for a, b in chunks) else "a bar or two"
-    text = f"Bars {first}-{last}, learnt in {len(chunks)} mini-section{'s' if len(chunks) != 1 else ''} of about {size} each."
+    text = f"Learnt in {len(chunks)} short pieces of {size} each, then joined up." if len(chunks) > 1 else "Short enough to learn in one go."
     if cands:
         text += f" The thing to get right: {cands[0].description[0].lower()}{cands[0].description[1:]}"
     return text[:500]
@@ -321,11 +322,17 @@ def _candidates(score: Score, feats: list[BarFeatures], first: int, last: int) -
         if c.type not in seen:
             seen.add(c.type)
             out.append(c)
-    if len(out) < 2:
+    playing = {n.hand for n in score.notes if first <= n.bar <= last}
+    both = len(playing) > 1
+    if len(out) < 2 and not both:
+        h = "L" if playing == {"L"} else "R"
+        out.append(_Candidate("other", 0.1, list(range(first, last + 1)), h,
+                              f"{hand_name[h]} hand alone in bars {first}-{last}: join each note to the next, all equally loud."))
+    if len(out) < 2 and both:
         out.append(_Candidate("hand_coordination", 0.1, list(range(first, last + 1)), "both",
                               f"Hands together in bars {first}-{last}: keep the pulse steady and both hands exactly together."))
     if len(out) < 2:
-        out.append(_Candidate("other", 0.05, [last], "both", f"The phrase ending in bar {last}: hold the final notes for their full length."))
+        out.append(_Candidate("other", 0.05, [last], "both" if both else "L" if playing == {"L"} else "R", f"The phrase ending in bar {last}: hold the final notes for their full length."))
     return out[:3]
 
 
@@ -339,86 +346,62 @@ DRILLS = {
     "wide_stretch": ("Roll the wide chords slowly from the bottom, then make the roll faster until it is nearly together", 50),
     "tempo_change": ("Two bars before to two bars after the change, metronome set to each tempo in turn", 70),
     "syncopation": ("Clap the rhythm against a metronome on the beat before playing it", 50),
-    "other": ("Hands together with a metronome, listening for even tone", 70),
+    "other": ("With a metronome, listening for an even tone", 70),
 }
 
 
-def _drill(section_id: str, idx: int, c: _Candidate) -> dict:
+def _drill(section_id: str, idx: int, c: _Candidate, again: bool = False) -> dict:
     text, tempo = DRILLS.get(c.type, DRILLS["other"])
     bars = sorted(set(c.bars))
     first, last = bars[0], min(bars[-1], bars[0] + 3)  # at most four bars at a time
     hands = c.hand if c.type not in ("polyrhythm", "hand_coordination", "tempo_change") else "both"
     if hands in ("R", "L") and text.startswith("Hand alone"):
         text = text.replace("Hand alone", "Right hand alone" if hands == "R" else "Left hand alone", 1)
-    return {"id": f"{section_id}-{c.type.replace('_', '-')}", "problem": idx, "instruction": f"{text}, bars {first}-{last}.",
+    return {"id": f"{section_id}-{c.type.replace('_', '-')}{'-2' if again else ''}", "problem": idx, "instruction": f"{text}, bars {first}-{last}.",
             "first_bar": first, "last_bar": last, "hands": hands, "tempo_percent": tempo}
 
 
-_IS_BLACK = {1, 3, 6, 8, 10}
-
-
-def _outward_fingering(pitches: list[int]) -> list[int]:
-    """Fingering for a line moving away from the thumb (RH up, LH down): 1-2-3 | 1-2-3-4 groups, thumb never
-    on a black key, last note on the next finger rather than the thumb (C major RH: 1231234 5)."""
-    cycle = (1, 2, 3, 1, 2, 3, 4)
-    fingers: list[int] = []
-    k = 0
-    for p in pitches:
-        f = cycle[k % 7]
-        k += 1
-        if f == 1 and (p % 12) in _IS_BLACK:
-            f = min(5, fingers[-1] + 1) if fingers else 2  # stretch instead; the thumb goes under on the next note
-            k = 3 if (k - 1) % 7 == 0 else 0
-        fingers.append(f)
-    if len(fingers) > 1 and fingers[-1] == 1:
-        fingers[-1] = min(5, fingers[-2] + 1)
-    return fingers
-
-
-def scale_fingering(pitches: list[int], hand: str) -> list[int]:
-    """Heuristic fingering for a mostly stepwise line, by its overall direction. Moving towards the thumb
-    is the mirror image of moving away from it (C major RH descending: 5432 1321)."""
-    if not pitches:
-        return []
-    ascending = pitches[-1] >= pitches[0]
-    outward = ascending if hand == "R" else not ascending
-    if outward:
-        return _outward_fingering(pitches)
-    return list(reversed(_outward_fingering(list(reversed(pitches)))))
-
-
-def _fingering(score: Score, c: _Candidate) -> dict | None:
+def _fingering(score: Score, c: _Candidate, first: int, last: int) -> dict | None:
+    """The fingers for one bar of the problem, worked out over the hand's whole line in the section so that they fit
+    what comes before and after. None when the rules have nothing sound to say."""
     bar = sorted(set(c.bars))[0]
-    hand = c.hand if c.hand in ("L", "R") else "R"
-    notes = sorted((n for n in score.notes if n.bar == bar and n.hand == hand), key=lambda n: (n.start, n.pitch))
-    if not notes:
+    hand = c.hand if c.hand in ("L", "R") else next((h for h in ("R", "L") if any(n.bar == bar and n.hand == h for n in score.notes)), "R")
+    notes = [n for n in score.notes if first <= n.bar <= last and n.hand == hand]
+    here = [n for n in notes if n.bar == bar]
+    if not here or c.type == "repeated_notes":  # fast repeats change fingers by habit, not by position: the drill says how
         return None
-    if c.type in ("chords", "wide_stretch", "jumps"):
-        groups = _onsets(notes)
-        g = max(groups, key=len)
-        pitches = sorted(n.pitch for n in g)
-        if len(pitches) == 1:
-            return {"bar": bar, "hand": hand, "pitches": pitches, "fingers": [5 if hand == "L" else 1],
-                    "tip": "Leap with a relaxed arc; the outer finger anchors the bass." if c.type == "jumps" else None}
-        k = len(pitches)
-        shape = {2: [1, 5], 3: [1, 3, 5], 4: [1, 2, 3, 5], 5: [1, 2, 3, 4, 5]}.get(k, [1, 2, 3, 4, 5][:k])
-        fingers = shape if hand == "R" else list(reversed(shape))
-        return {"bar": bar, "hand": hand, "pitches": pitches[:5], "fingers": fingers[:5],
-                "tip": f"Chord shape {'-'.join(midi_note_to_name(p) for p in pitches[:5])}."}
-    line = [n.pitch for n in notes][:8]
-    return {"bar": bar, "hand": hand, "pitches": line, "fingers": scale_fingering(line, hand),
-            "tip": "Thumb passes under on the white key after 3 or 4; keep the wrist level."}
+    chords = [g for g in _onsets(here) if len({n.pitch for n in g}) > 1]
+    if chords:
+        pitches = sorted({n.pitch for n in max(chords, key=len)})[:5]
+        fingers = chord_fingering(pitches, hand)
+        return fingers and {"bar": bar, "hand": hand, "pitches": pitches, "fingers": fingers, "tip": None}
+    if any(len({n.pitch for n in g}) > 1 for g in _onsets(notes)):
+        notes = here
+    notes = sorted(notes, key=lambda n: n.start)
+    fingers = line_fingering([n.pitch for n in notes], hand)
+    at = [i for i, n in enumerate(notes) if n.bar == bar][:8]
+    if fingers is None or len(at) < 2:
+        return None
+    line, shown = [notes[i].pitch for i in at], [fingers[i] for i in at]
+    used = {n.pitch for n in notes}
+    still = max(used) - min(used) <= 7 and len(set(zip((n.pitch for n in notes), fingers))) == len(used)
+    return {"bar": bar, "hand": hand, "pitches": line, "fingers": shown, "tip": pass_tip(line, shown, hand, still)}
 
 
 def _summary(first: int, last: int, cands: list[_Candidate]) -> str:
     names = {"fast_run": "fast runs", "jumps": "leaps", "polyrhythm": "three against two", "chords": "chords",
-             "hand_coordination": "independent hands", "repeated_notes": "repeated notes", "wide_stretch": "wide stretches",
+             "hand_coordination": "hands together", "repeated_notes": "repeated notes", "wide_stretch": "wide stretches",
              "tempo_change": "a tempo change", "syncopation": "syncopation", "other": "phrasing"}
+    if all(c.type == "other" for c in cands[:2]) and cands[0].hand != "both":
+        return f"Bars {first}-{last}: {'right' if cands[0].hand == 'R' else 'left'} hand alone."
     parts = []
     for c in cands[:2]:
         who = {"R": "right hand ", "L": "left hand ", "both": ""}[c.hand]
         parts.append(f"{who}{names.get(c.type, c.type)}")
     return f"Bars {first}-{last}: " + " and ".join(parts) + "."
+
+
+RULES = "rules-3.0"  # kept with a quick guide; when the rules change, the ones made by older rules are made again
 
 
 def build_fallback_guide(score: Score, sha256: str, source_file: str, notes: str | None = None) -> Guide:
@@ -435,8 +418,8 @@ def build_fallback_guide(score: Score, sha256: str, source_file: str, notes: str
         bpm = round(score.bar(first).bpm, 1)
         problems = [{"type": c.type, "first_bar": min(c.bars), "last_bar": max(c.bars), "hand": c.hand,
                      "description": c.description[:240]} for c in cands]
-        drills = [_drill(sid, k, c) for k, c in enumerate(cands)]
-        fingering = [fg for c in cands if (fg := _fingering(score, c))]
+        drills = [_drill(sid, k, c, c.type in {d.type for d in cands[:k]}) for k, c in enumerate(cands)]
+        fingering = list({(fg["bar"], fg["hand"]): fg for c in cands if (fg := _fingering(score, c, first, last))}.values())
         chunks = split_chunks(feats, first, last)
         sections.append({
             "id": sid, "first_bar": first, "last_bar": last, "summary": _summary(first, last, cands),

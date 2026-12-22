@@ -111,6 +111,7 @@ class LiveSession:
         played = [PlayedNote(p, on, off if off is not None else max(on + 0.05, t_end), vel) for p, on, off, vel in self._played]
         record = take_record(self.score, self.passage, expected, self.aligner, played)
         record["stopped_early"] = early
+        record["summary"]["stopped_early"] = early
         record["seconds"] = round(max(0.0, min(t_end, self.end_time - TAIL) - self.passage.lead_in), 1)
         return record | {"pedal": self.pedal} if self.pedal else record
 

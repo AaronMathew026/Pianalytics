@@ -123,7 +123,8 @@ export function useKeys(on: { note?: NoteHandler; off?: (pitch: number, at: numb
 
 /** The drawn keyboard. A finger can slide along it, and several can play at once. */
 export function Keyboard({ keys, low, high, hint, wrong, fingers, onShift }: { keys: Keys; low: number; high: number; hint?: Set<number>; wrong?: number | null; fingers?: Map<number, number>; onShift?: (by: number) => void }) {
-  const names = useSettings()?.settings.stage.key_names ?? true;
+  const look = useSettings()?.settings.stage;
+  const names = look?.key_names ?? true, letters = look?.key_letters ?? true;
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -174,7 +175,7 @@ export function Keyboard({ keys, low, high, hint, wrong, fingers, onShift }: { k
         onLostPointerCapture={end}
       >
         {all.map((p) => {
-          const off = p - keys.octave, letter = !TOUCH && !keys.port && off >= 0 && off <= KEYS_SPAN ? KEY_LETTER[off] : null;
+          const off = p - keys.octave, letter = letters && !TOUCH && !keys.port && off >= 0 && off <= KEYS_SPAN ? KEY_LETTER[off] : null;
           const finger = fingers?.get(p);
           return (
             <button
@@ -183,10 +184,16 @@ export function Keyboard({ keys, low, high, hint, wrong, fingers, onShift }: { k
               tabIndex={-1}
               data-pitch={p}
               aria-label={noteName(p)}
+              onClick={(e) => {
+                if (e.detail) return; // a real click was played on pointerdown; this is a screen reader's
+                keys.press(p);
+                window.setTimeout(() => keys.release(p), 300);
+              }}
               className={`${isBlack(p) ? 'b' : 'w'}${wrong === p ? ' wrong' : keys.held.has(p) ? ' on' : hint?.has(p) ? ' hint' : ''}`}
             >
               {finger ? <span className="finger">{finger}</span> : null}
-              {!isBlack(p) && white > 18 && <span className="name">{letter ?? (names || p % 12 === 0 ? noteName(p) : '')}</span>}
+              {letter && white > 18 && !finger && <kbd className="cap">{letter}</kbd>}
+              {!isBlack(p) && white > 18 && <span className="name">{names || p % 12 === 0 ? noteName(p) : ''}</span>}
             </button>
           );
         })}

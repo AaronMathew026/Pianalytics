@@ -54,6 +54,13 @@ class XpAward:
         return {"total": self.total, "parts": [{"reason": r, "xp": x} for r, x in self.parts]}
 
 
+def enough(summary: dict) -> bool:
+    """Whether a take was practice at all: eight right notes, or half of a short passage. Less than that (a few stray
+    keys, a take left to run) is judged and shown, but it is not kept, does not earn and does not make a practice day."""
+    hits = summary.get("hits", 0)
+    return hits >= 8 or (hits >= 2 and summary["note_accuracy"] >= 0.5) or (summary.get("expected", 0) <= 2 and hits >= 1)
+
+
 def xp_for_take(score: int, *, clean: bool = False, climbed: bool = False, mastered: bool = False,
                 review_passed: bool = False, first_take_today: bool = False) -> XpAward:
     parts: list[tuple[str, int]] = []

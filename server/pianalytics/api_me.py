@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -215,7 +216,7 @@ def register_me(app: FastAPI, store: Store, teacher: Teacher, today: Callable[[]
             raise HTTPException(404, "no such piece")
         name = re.sub(r"[^A-Za-z0-9 _.-]", "", piece.title).strip()[:80] or "piece"
         return Response(await run_in_threadpool(store.midi_bytes, piece_id), media_type="audio/midi",
-                        headers={"Content-Disposition": f'attachment; filename="{name}.mid"'})
+                        headers={"Content-Disposition": f"attachment; filename=\"{name}.mid\"; filename*=UTF-8''{quote(piece.title[:80] + '.mid', safe='')}"})
 
     @app.get("/api/pieces/{piece_id}/roll")
     async def roll(piece_id: str, response: Response, first: int = 1, last: int = 0, limit: int = Query(600, ge=1, le=2000)):

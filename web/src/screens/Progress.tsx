@@ -3,12 +3,14 @@ import { useEffect, useState } from 'react';
 import { api, type Progress, type Recap } from '../api';
 import { AccuracyChart, Calendar, CalendarKey } from '../charts';
 import { fmtDay, fmtMinutes, fmtPercent, plural } from '../format';
+import { useDataChanged } from '../fresh';
 import { drillHref, pieceHref } from '../router';
 import { Bar, Empty, LoadError, Loading, PageHead, useLoad } from '../ui';
 import { ReviewList } from './Home';
 
 export default function ProgressScreen() {
   const { data, error, reload } = useLoad(api.overall);
+  useDataChanged(reload);
   if (error && !data)
     return (
       <div className="page">

@@ -1,6 +1,6 @@
 // The player: the whole piece, a section or any bars, as falling notes or sheet music. Tempo, hands, transposition,
 // metronome, a loop that can speed up as it goes round, and replays of your own takes.
-import { ArrowDownNarrowWide, Minus, Plus, Repeat, Timer, X } from 'lucide-react';
+import { ArrowDownNarrowWide, Minus, Plus, Repeat, SlidersHorizontal, Timer, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type TakeRecord } from '../api';
 import type { TimedNote } from '../audio/scheduler';
@@ -23,7 +23,7 @@ const Sheet = lazy(() => import('../viz/Sheet'));
 type Hands = 'both' | 'L' | 'R';
 type Look = 'falling' | 'sheet';
 const LEAD_IN = 1.0;
-const KEYS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#']; // -7 to 7 on the circle of fifths
+const KEYS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#']; // -7 upwards on the circle of fifths; the last three only as minor keys
 
 export function PlayScreen({ piece, take, section }: { piece: string; take?: string; section?: string }) {
   const { data, error, reload } = useLoad(() => loadCourse(piece), [piece]);
@@ -57,6 +57,7 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [transport, setTransport] = useState<Transport | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [more, setMore] = useState(false); // on a phone the rest of the options are behind one button
   useStudioFocus();
 
   const score = useMemo(() => {
@@ -64,7 +65,7 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
     let f = signature(course.score.key ?? 'C') + shift * 7;
     while (f > 6) f -= 12;
     while (f < -6) f += 12;
-    return { ...course.score, key: isMinor(course.score.key ?? '') ? `${KEYS[(f + 7 + 3) % 15]}m` : KEYS[f + 7], notes: course.score.notes.map((n) => ({ ...n, pitch: Math.max(21, Math.min(108, n.pitch + shift)) })) };
+    return { ...course.score, key: isMinor(course.score.key ?? '') ? `${KEYS[f + 7 + 3]}m` : KEYS[f + 7], notes: course.score.notes.map((n) => ({ ...n, pitch: Math.max(21, Math.min(108, n.pitch + shift)) })) };
   }, [course.score, shift]);
 
   useEffect(() => {
@@ -72,7 +73,7 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
     if (!takeId) return setTake(null);
     let live = true;
     api.take(piece.id, takeId).then(
-      (t) => live && (setTake(t), setLook('falling'), setShift(0)),
+      (t) => live && (setTake(t), setLook('falling'), setShift(0), setLoop(false)),
       () => live && (setTake(null), setMissing(true)),
     );
     return () => void (live = false);
@@ -258,7 +259,7 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
           </div>
         </section>
       </div>
-      <div className="player-tools">
+      <div className={`player-tools${more ? '' : ' brief'}`}>
         {take ? (
           <>
             <div className="field">
@@ -296,6 +297,9 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
                 ]}
               />
             </div>
+            <button type="button" className="btn more-tools" aria-expanded={more} onClick={() => setMore(!more)}>
+              <SlidersHorizontal aria-hidden="true" /> {more ? 'Fewer options' : 'More options'}
+            </button>
             <div className="field">
               <span>Bars</span>
               <div className="row" style={{ gap: 6 }}>

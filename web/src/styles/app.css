@@ -522,7 +522,7 @@ select.input.small {
   width: 40px;
   height: 24px;
   border-radius: 12px;
-  background: var(--line-strong);
+  background: var(--control);
   transition: background-color var(--mid) var(--ease);
 }
 .switch .track::after {
@@ -540,6 +540,7 @@ select.input.small {
   background: var(--accent);
 }
 .switch input:checked + .track::after {
+  background: var(--on-accent);
   transform: translateX(16px);
 }
 .switch input:focus-visible + .track {
@@ -2822,7 +2823,20 @@ input[type='color'] {
     flex: none;
   }
   .player-tools .field > span:first-child {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .player-tools {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  }
+  .player-tools::after {
+    content: '';
+    flex: 0 0 32px;
   }
 }
 
@@ -2840,5 +2854,182 @@ input[type='color'] {
   }
   .studio-top > .status-audio {
     display: none;
+  }
+}
+.stage-overlay > * {
+  grid-area: 1 / 1;
+}
+.stage-overlay .sheet {
+  pointer-events: auto;
+}
+.stage-overlay .sheet ~ .count-in {
+  color: #16171a;
+  z-index: 1;
+}
+.sheet [data-mark='good'] * {
+  fill: #2f7d4f;
+  stroke: #2f7d4f;
+}
+.sheet [data-mark='early'] *,
+.sheet [data-mark='late'] * {
+  fill: #9a5b00;
+  stroke: #9a5b00;
+}
+.sheet [data-mark='miss'] * {
+  fill: #b5382c;
+  stroke: #b5382c;
+}
+.sheet .cross {
+  font: 600 18px Inter, sans-serif;
+  stroke: none;
+}
+
+/* long names stay inside their boxes */
+.piece-info {
+  grid-template-columns: minmax(0, 1fr);
+}
+.page-head .grow,
+.profile-body > .grow {
+  min-width: 0;
+}
+.page-head h1,
+.hero h1,
+.profile-body h1,
+.profile-body p {
+  overflow-wrap: anywhere;
+}
+.profile-body .row {
+  flex-wrap: wrap;
+}
+/* the studio's parts keep their height: a window too short for them scrolls */
+.studio > * {
+  flex-shrink: 0;
+}
+.studio-main {
+  flex: 1 0 auto;
+}
+.drill {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+.studio > .keyboard {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--stage);
+}
+.drill-in {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+}
+.drill-in .prompt:focus {
+  outline: none;
+}
+.paper.timed {
+  position: relative;
+  width: min(1040px, calc(100vw - 40px));
+  padding: 0;
+  overflow: hidden;
+}
+.paper.timed .sheet {
+  border-radius: inherit;
+}
+.paper.timed .count-in {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.piano .w.hint {
+  color: #1b1d22;
+}
+.piano .cap {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  min-width: 20px;
+  height: 20px;
+  transform: translateX(-50%);
+  border: 1px solid #8d887c;
+  border-radius: 4px;
+  font: 600 12px/18px var(--font-body, Inter), sans-serif;
+  color: #1b1d22;
+  pointer-events: none;
+}
+.piano .b .cap {
+  z-index: 1;
+  bottom: 8px;
+  border-color: #6d6f76;
+  color: #f2ede4;
+}
+.piano .b.hint .cap,
+.piano .b.on .cap {
+  border-color: #6b5a34;
+  color: #1b1d22;
+}
+/* above everything, an open dialog too */
+.toast[popover] {
+  inset: auto auto 24px 50%;
+  margin: 0;
+  width: max-content;
+  color: var(--text);
+}
+.toast.error[popover] {
+  color: var(--bad);
+}
+.hero-link {
+  color: var(--stage-text);
+  font-size: var(--t-sm);
+  padding: 12px 8px;
+}
+.more-tools {
+  display: none;
+}
+@media (max-width: 640px) {
+  .toast[popover] {
+    bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+  /* the notes above, the words below them */
+  .hero {
+    min-height: 0;
+    padding-top: 150px;
+  }
+  .hero canvas {
+    bottom: auto;
+    height: 170px;
+  }
+  .hero-text {
+    padding: 20px 16px 16px;
+    background: linear-gradient(to top, var(--stage) 85%, transparent);
+  }
+  .hero-text .btn {
+    width: 100%;
+  }
+  .hero-link {
+    width: 100%;
+    text-align: center;
+  }
+}
+@media (max-width: 640px) and (min-height: 561px) {
+  .more-tools {
+    display: inline-flex;
+    align-self: end;
+  }
+  .player-tools.brief .more-tools ~ .field {
+    display: none;
+  }
+}
+/* very narrow: an exercise's options are one row to scroll along, so the exercise itself is in view */
+@media (max-width: 380px) {
+  .studio-top + .player-tools {
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    padding: 4px 16px;
+  }
+  .studio-top + .player-tools > * {
+    flex: none;
   }
 }

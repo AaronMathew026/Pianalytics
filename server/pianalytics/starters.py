@@ -30,7 +30,12 @@ class Starter:
 
     def to_dict(self) -> dict:
         return {"id": self.id, "title": self.title, "composer": self.composer, "level": self.level, "about": self.about,
-                "key": self.key, "bars": self.right.count("|") + 1}
+                "key": self.key, "bars": self.right.count("|") + 1, "fits": self.fits()}
+
+    def fits(self) -> bool:
+        """Whether the computer keyboard (18 keys from a C) reaches every note, without moving."""
+        p = [n.pitch for text in (self.right, self.left) for n in _read(text, "R", self.time[0] * 4 / self.time[1], 80)]
+        return any(c <= min(p) and max(p) <= c + 17 for c in range(24, 97, 12))
 
 
 def _pitch(name: str) -> int:
@@ -70,13 +75,13 @@ def _bach_prelude() -> tuple[str, str]:
 _PRELUDE = _bach_prelude()
 
 STARTERS = (
-    Starter("hot-cross-buns", "Hot Cross Buns", "Traditional", 1, "Three notes in the right hand. A good first piece.", "C", 90,
+    Starter("hot-cross-buns", "Hot Cross Buns", "Traditional", 1, "Three notes for the right hand alone. A good first piece.", "C", 90,
             "E4 D4 C4:2 | E4 D4 C4:2 | C4:.5 C4:.5 C4:.5 C4:.5 D4:.5 D4:.5 D4:.5 D4:.5 | E4 D4 C4:2",
-            "C3:4 | C3:4 | C3:2 G3:2 | G3:2 C3:2"),
-    Starter("ode-to-joy", "Ode to Joy", "Ludwig van Beethoven", 1, "The tune moves by step, so the fingers hardly travel.", "C", 100,
+            "r:4 | r:4 | r:4 | r:4"),
+    Starter("ode-to-joy", "Ode to Joy", "Ludwig van Beethoven", 1, "The tune alone, for the right hand. It moves by step, so the fingers hardly travel.", "C", 100,
             "E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | E4:1.5 D4:.5 D4:2 | E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | D4:1.5 C4:.5 C4:2 |"
             "D4 D4 E4 C4 | D4 E4:.5 F4:.5 E4 C4 | D4 E4:.5 F4:.5 E4 D4 | C4 D4 G3:2 | E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | D4:1.5 C4:.5 C4:2",
-            "C3:4 | G3:4 | C3:4 | G3:4 | C3:4 | G3:4 | C3:4 | G3:2 C3:2 | G3:2 C3:2 | G3:2 C3:2 | G3:2 C3:2 | C3:2 B2:2 | C3:4 | G3:4 | C3:4 | G3:2 C3:2"),
+            " | ".join(["r:4"] * 16)),
     Starter("twinkle", "Twinkle, Twinkle, Little Star", "Traditional", 1, "Repeated notes, and a left hand that moves twice a bar.", "C", 96,
             "C4 C4 G4 G4 | A4 A4 G4:2 | F4 F4 E4 E4 | D4 D4 C4:2 | G4 G4 F4 F4 | E4 E4 D4:2 | G4 G4 F4 F4 | E4 E4 D4:2 | C4 C4 G4 G4 | A4 A4 G4:2 |"
             "F4 F4 E4 E4 | D4 D4 C4:2",

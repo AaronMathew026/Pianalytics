@@ -2,9 +2,10 @@ import { ArrowRight, Check, Hand, Keyboard, Music, Play, RotateCcw, Target, Usb,
 import { useEffect, useRef, useState } from 'react';
 import { api, type Home, type Starter, type Widget } from '../api';
 import { fmtDay, fmtMinutes, fmtRelativeDay, fmtPercent, noteName, plural, weekdayInitial } from '../format';
+import { useDataChanged } from '../fresh';
 import { PlaySocket, type Source } from '../learn/input';
 import { nextOf } from '../learn/course';
-import { DEFAULT_PREFS } from '../learn/steps';
+import { barsWord, DEFAULT_PREFS } from '../learn/steps';
 import { IN_APP, TOUCH } from '../platform';
 import { updateSettings, useSettings } from '../prefs';
 import { PianoRoll } from '../roll';
@@ -16,6 +17,7 @@ const ALL: Widget[] = ['plan', 'goal', 'week', 'reviews', 'recent'];
 
 export function HomeScreen() {
   const { data, error, reload } = useLoad(api.home);
+  useDataChanged(reload);
   const widgets = useSettings()?.settings.appearance.widgets ?? ALL;
   if (error) return <div className="page"><LoadError error={error} retry={reload} /></div>;
   if (!data) return <Loading />;
@@ -66,7 +68,7 @@ function Hero({ home, items }: { home: Home; items: SessionItem[] }) {
           <h1>{piece.title}</h1>
           <p>
             {piece.composer && `${piece.composer}. `}
-            {next ? `Section ${next.id.slice(1)} of ${sections.length}, bars ${next.first_bar}–${next.last_bar}` : plural(sections.length, 'section')}
+            {next ? `Section ${next.id.slice(1)} of ${sections.length}, ${barsWord(next.first_bar, next.last_bar).toLowerCase()}` : plural(sections.length, 'section')}
             {done > 0 && `, ${done} mastered`}
           </p>
           <SectionStrip sections={sections} />
@@ -74,12 +76,12 @@ function Hero({ home, items }: { home: Home; items: SessionItem[] }) {
         <div className="row wrap">
           {items.length > 0 && home.profile.takes > 0 ? (
             <>
-              <a className="btn large" href={learnHref(piece.id, next?.id)}>
-                Continue the lesson
-              </a>
               <button type="button" className="btn primary large" onClick={() => startSession(items)}>
                 <Play aria-hidden="true" /> {met ? 'Practise some more' : "Start today's session"}, {minutes} min
               </button>
+              <a className="hero-link" href={learnHref(piece.id, next?.id)}>
+                or carry on with the lesson
+              </a>
             </>
           ) : (
             <a className="btn primary large" href={learnHref(piece.id, next?.id)}>
@@ -307,8 +309,8 @@ function FirstRun() {
       {source && (
         <section style={{ marginTop: 32 }} className="pop-in">
           <h2 ref={next}>Pick a first piece</h2>
-          <p className="small muted">You can add your own MIDI files in the Library at any time.</p>
-          <StarterList starters={data?.starters ?? []} busy={busy} onPick={begin} action="Start" />
+          <p className="small muted">{source === 'virtual' && !TOUCH ? 'The ones that fit on the computer keyboard come first. ' : ''}You can add your own MIDI files in the Library at any time.</p>
+          <StarterList starters={[...(data?.starters ?? [])].sort((a, b) => (source === 'virtual' && !TOUCH ? Number(b.fits) - Number(a.fits) : 0))} busy={busy} onPick={begin} action="Start" />
         </section>
       )}
     </div>

@@ -6,6 +6,7 @@ import { CourseModelFields, FullCourseSteps, initialModels, trimModels } from '.
 import { ModeDialog } from '../course/ModeDialog';
 import { describePrefs } from '../course/PathPicker';
 import { fmtDay, fmtDuration, fmtPercent, fmtRelativeDay, plural } from '../format';
+import { useDataChanged } from '../fresh';
 import { handsInFor, loadCourse, modeFor, nextOf, reviewDue, sectionMode, sectionSteps, type Course } from '../learn/course';
 import { barsWord, lessonProgress, stepLabel, summaryText, type Step } from '../learn/steps';
 import { IN_APP } from '../platform';
@@ -16,6 +17,7 @@ import { DeletePiece, EditPiece } from './Library';
 /** One piece as a course: its sections in order, each with its lesson steps. */
 export function PieceScreen({ piece, tab }: { piece: string; tab?: PieceTab }) {
   const { data, error, reload } = useLoad(() => loadCourse(piece), [piece]);
+  useDataChanged(reload);
   if (error && !data)
     return (
       <div className="page">

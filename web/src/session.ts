@@ -42,11 +42,11 @@ const bars = (a: number, b: number) => (a === b ? `bar ${a}` : `bars ${a}–${b}
 const HAND = { both: '', R: ', right hand', L: ', left hand' };
 function planItem(pieceId: string, s: PlanStep): SessionItem {
   const where = bars(s.first_bar, s.last_bar);
-  const drill = s.kind === 'drill' ? s.title.replace(/^Drill: /, '') : '';
+  const drill = s.kind === 'drill' && !/ hand alone, bars? [\d-]+$/.test(s.title) ? s.title.replace(/^Drill: /, '') : '';
   const text = {
     retrieval: { title: `From memory: ${where}`, why: 'The hardest bars of your last practice day, before you warm up' },
     review: { title: `Review ${where}`, why: 'Mastered, and due to be played again before it fades' },
-    drill: { title: `Work on ${where}${HAND[s.hands]}`, why: drill || s.why },
+    drill: { title: `Work on ${where}${HAND[s.hands]}`, why: drill || 'One hand at a time first, then the two together' },
     run: { title: `Play ${where} straight through`, why: `The whole section at ${s.tempo_percent}%, without stopping` },
   }[s.kind];
   return { ...text, kind: s.kind, minutes: minutesFor(s.last_bar - s.first_bar + 1, s.tempo_percent),
@@ -59,7 +59,7 @@ export function sessionItems(home: Home): SessionItem[] {
   const pieceId = home.recent[0]?.piece.id;
   const planned = new Set(plan.filter((s) => s.kind === 'review').map((s) => `${pieceId}/${s.section_id}`));
   const reviews = home.reviews.filter((r) => !planned.has(`${r.piece_id}/${r.section_id}`)).slice(0, plan.length ? 2 : 4);
-  return [
+  const items = [
     ...reviews.map(
       (r): SessionItem => ({
         href: drillHref(r.piece_id, { first: r.first_bar, last: r.last_bar, hands: 'both', tempo: 100 }, r.section_id),
@@ -71,6 +71,7 @@ export function sessionItems(home: Home): SessionItem[] {
     ),
     ...(pieceId ? plan.map((s) => planItem(pieceId, s)) : []),
   ];
+  return items.filter((it, i) => !items.slice(0, i).some((x) => x.href === it.href)); // nothing twice
 }
 
 export function startSession(items: SessionItem[], at = 0) {

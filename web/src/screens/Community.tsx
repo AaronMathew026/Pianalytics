@@ -116,7 +116,12 @@ function Signed() {
             ]}
           />
           {board.error && !board.data ? (
-            <p className="bad-text">{board.error}</p>
+            <p className="bad-text" role="alert">
+              {board.error}{' '}
+              <button type="button" className="btn small" onClick={board.reload}>
+                Try again
+              </button>
+            </p>
           ) : board.data?.people.length ? (
             <ol className="list" style={{ marginTop: 8 }}>
               {board.data.people.map((r, i) => (

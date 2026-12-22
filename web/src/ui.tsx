@@ -1,8 +1,9 @@
 import { Check, ChevronLeft, FileQuestion, WifiOff, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { NOT_ANSWERING, type SectionProgress } from './api';
 import { STATUS_LABEL } from './format';
-import { goBack, previousRoute, type Route } from './router';
+import { dialogs, goBack, previousRoute, type Route } from './router';
 
 // -- data loading -------------------------------------------------------------------------------------------
 /** Load on mount and whenever `deps` change. An answer to an earlier question is dropped. */
@@ -24,7 +25,13 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
+  const loaded = useRef(reload);
   useEffect(() => {
+    if (loaded.current !== reload) {
+      loaded.current = reload;
+      setData(null); // something else was asked for: the old answer does not stand in for it
+      setError(null);
+    }
     reload();
     return () => void asked.current++;
   }, [reload]);
@@ -69,10 +76,24 @@ export function ToastHost() {
     listeners.add(setMsg);
     return () => void listeners.delete(setMsg);
   }, []);
+  // over an open dialog too: a popover is drawn above it, and what is said is also said inside it, where a screen
+  // reader is listening
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (msg) box.current?.showPopover?.();
+  }, [msg]);
+  const inside = msg && [...document.querySelectorAll('dialog[open]')].pop();
   return (
     <div role="status" aria-live="polite">
+      {inside &&
+        createPortal(
+          <span className="sr-only" role="alert">
+            {msg.text}
+          </span>,
+          inside,
+        )}
       {msg && (
-        <div className={`toast row${msg.error ? ' error' : ''}`} key={msg.id}>
+        <div className={`toast row${msg.error ? ' error' : ''}`} key={msg.id} ref={box} popover="manual">
           <span>{msg.text}</span>
           {msg.action && (
             <button type="button" className="btn ghost small" onClick={() => (msg.action!.run(), setMsg(null))}>
@@ -249,12 +270,18 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   const pressedOn = useRef<EventTarget | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const heading = useId();
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
+    if (!open) return;
+    const back = () => closeRef.current();
+    dialogs.push(back);
+    return () => void dialogs.splice(dialogs.indexOf(back), 1);
   }, [open]);
   return (
     <dialog
@@ -335,12 +362,16 @@ export function Menu({ label, icon: Icon, children }: { label: string; icon: Luc
     };
   }, [open]);
   return (
-    <div className="menu" ref={ref}>
+    <div className="menu" ref={ref} onBlur={(e) => open && e.relatedTarget && !ref.current?.contains(e.relatedTarget) && setOpen(false)}>
       <button type="button" className="btn ghost small icon" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon />
       </button>
       {open && (
-        <div className="menu-list" onClick={() => setOpen(false)}>
+        <div
+          className="menu-list"
+          onClickCapture={() => ref.current?.querySelector('button')?.focus()} // a dialog it opens gives the focus back to here
+          onClick={() => setOpen(false)}
+        >
           {children}
         </div>
       )}

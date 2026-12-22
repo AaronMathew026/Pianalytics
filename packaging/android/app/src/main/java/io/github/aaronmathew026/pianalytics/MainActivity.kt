@@ -104,7 +104,11 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
+                // an open dialog closes first; the page says whether there was one
+                web.evaluateJavascript("!!(window.pianalyticsBack && window.pianalyticsBack())") { closed ->
+                    if (closed == "true") return@evaluateJavascript
+                    if (web.canGoBack()) web.goBack() else finish()
+                }
             }
         })
 

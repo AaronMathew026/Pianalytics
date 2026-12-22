@@ -9,6 +9,7 @@ Testing beats rereading, so retrieval comes first. Pure: guide, states and attem
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date
 
@@ -66,7 +67,9 @@ def _group(bars: list[tuple[int, float, int]]) -> list[tuple[int, int, int]]:
     return [tuple(r) for r in out]
 
 
-def plan_session(guide: Guide, states: list[SectionState], attempts: list[dict], today: date) -> dict:
+def plan_session(guide: Guide, states: list[SectionState], attempts: list[dict], today: date,
+                 two_hands: Callable[[int, int], bool] = lambda first, last: True) -> dict:
+    """``two_hands(first, last)``: whether both hands play in those bars."""
     steps: list[Step] = []
     by_id = {s.section_id: s for s in states}
 
@@ -95,8 +98,16 @@ def plan_session(guide: Guide, states: list[SectionState], attempts: list[dict],
             return len(weak_here & set(range(d.first_bar, d.last_bar + 1)))
         drill = max(sec.drills, key=lambda d: (overlap(d), -d.problem))  # weak bars first, else the top problem
         problem = sec.problems[drill.problem]
-        steps.append(Step("drill", f"Drill: {drill.instruction}", drill.first_bar, drill.last_bar, drill.tempo_percent,
-                          drill.hands, sec.id, f"{problem.type.replace('_', ' ')}: {problem.description}"))
+        why = f"{problem.type.replace('_', ' ')}: {problem.description}"
+        same = (drill.first_bar, drill.last_bar, drill.tempo_percent) == (sec.first_bar, sec.last_bar, cur.rung)
+        if drill.hands == "both" and two_hands(drill.first_bar, drill.last_bar):
+            # playing the hands together is worked on one hand at a time first
+            where = f"bars {drill.first_bar}-{drill.last_bar}" if drill.last_bar > drill.first_bar else f"bar {drill.first_bar}"
+            steps += [Step("drill", f"Drill: {name} hand alone, {where}", drill.first_bar, drill.last_bar, drill.tempo_percent, h, sec.id, why)
+                      for h, name in (("R", "Right"), ("L", "Left"))]
+        if not (same and (drill.hands == "both" or not two_hands(drill.first_bar, drill.last_bar))):  # not the run twice over
+            steps.append(Step("drill", f"Drill: {drill.instruction}", drill.first_bar, drill.last_bar, drill.tempo_percent,
+                              drill.hands, sec.id, why))
         steps.append(Step("run", f"Straight through: {sec.id}, bars {sec.first_bar}-{sec.last_bar} at {cur.rung}%",
                           sec.first_bar, sec.last_bar, cur.rung, "both", sec.id,
                           "one attempt, no stopping" + (f"; {len(cur.clean_days)} of 2 clean days at 100%" if cur.rung == 100 else "")))

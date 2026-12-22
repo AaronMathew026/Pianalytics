@@ -5,13 +5,14 @@ import { noteName, plural } from '../format';
 import { TOUCH } from '../platform';
 import { Kbd } from '../ui';
 import { PlayBar } from '../viz/PlayBar';
-import { KEY_LETTER, KEYS_SPAN } from './input';
+import { isTyping, KEY_LETTER, KEYS_SPAN } from './input';
 import { handRange, midiText, passageView, Portal, useListen, useStepKeys, type Ctx, type StepResult } from './parts';
 import { StepHead } from './StepHead';
 import { handsWord, type Step } from './steps';
 import { WaitSession } from './wait';
 
 const LEAD_IN = 1.0;
+const TOGETHER_MS = 250; // on a real piano, a chord's keys go down within this, or are all held
 
 export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: Step; onFinished: (r: StepResult) => void; onNext: () => void }) {
   const { transport, score, section, keys } = ctx;
@@ -19,12 +20,13 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
     () => passageView(score, section, step.firstBar, step.lastBar, step.tempo, step.hands, LEAD_IN),
     [score, section, step.firstBar, step.lastBar, step.tempo, step.hands],
   );
-  const session = useMemo(() => new WaitSession(view.notes), [view]);
+  const session = useMemo(() => new WaitSession(view.notes, ctx.source === 'midi' ? TOGETHER_MS : null), [view, ctx.source]);
+  const [apart, setApart] = useState(false);
   const [, setTick] = useState(0);
   const rerender = () => setTick((n) => n + 1);
   const [finished, setFinished] = useState(false);
   const glide = useRef<{ from: number; to: number; t0: number; dur: number } | null>(null);
-  const typed = ctx.source === 'virtual' && !TOUCH;
+  const typed = ctx.source === 'virtual' && !TOUCH && ctx.settings.stage.key_letters;
 
   const showCurrent = useCallback(() => {
     const stage = transport.stage;
@@ -96,7 +98,7 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
     transport.stage.targets.clear();
     const ft = session.firstTry();
     if (session.complete && ctx.source !== 'simulator') onFinished({ kind: 'notes', wrong: session.wrong, clean: ft.clean, total: ft.total });
-    ctx.say(session.complete ? `Done. ${ft.clean} of ${ft.total} right first time.` : `The end. You played ${ft.total} of ${session.groups.length}.`);
+    ctx.say(session.complete ? `Done. ${ft.clean} of ${ft.total} notes right first time.` : `The end. You played ${ft.total} of ${session.notesTotal} notes.`);
     glideTo(Math.min(view.duration, lastTime() + 0.6)); // let the last notes fall through the line
   };
 
@@ -111,6 +113,7 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
     const g = session.current;
     const hand = g?.notes.find((n) => n.pitch === pitch)?.hand;
     const v = session.noteOn(pitch, performance.now());
+    setApart(v.kind === 'apart');
     if (v.kind === 'hit') {
       transport.stage.pressed.set(pitch, { verdict: 'good', hand: hand ?? 'R' });
       transport.stage.burst(pitch, hand ?? 'R');
@@ -119,7 +122,10 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
         else glideTo(session.current!.time);
       }
       showCurrent();
-    } else transport.stage.pressed.set(pitch, { verdict: v.kind === 'wrong' ? 'wrong' : 'pending', hand: hand ?? 'R' });
+    } else {
+      transport.stage.pressed.set(pitch, { verdict: v.kind === 'wrong' ? 'wrong' : 'pending', hand: hand ?? 'R' });
+      if (v.kind === 'apart') showCurrent();
+    }
     rerender();
   };
 
@@ -127,8 +133,10 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
   useEffect(() => {
     ctx.setSink((kind, pitch, velocity) => {
       if (ctx.source !== 'midi' || ctx.settings.audio.play_input) ctx.sound(kind, pitch, velocity);
-      if (kind === 'off') transport.stage.pressed.delete(pitch);
-      else if (l.listening || finished) transport.stage.pressed.set(pitch, { verdict: 'pending', hand: 'R' });
+      if (kind === 'off') {
+        transport.stage.pressed.delete(pitch);
+        session.noteOff(pitch);
+      } else if (l.listening || finished) transport.stage.pressed.set(pitch, { verdict: 'pending', hand: 'R' });
       else strike(pitch);
     });
     return () => ctx.setSink(null);
@@ -141,8 +149,13 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
     for (const p of session.remaining()) {
       ctx.sound('on', p, 80);
       window.setTimeout(() => (ctx.sound('off', p, 0), transport.stage.pressed.delete(p)), 300);
-      strike(p);
+      transport.stage.pressed.set(p, { verdict: 'good', hand: session.current?.notes.find((n) => n.pitch === p)?.hand ?? 'R' });
     }
+    session.shown();
+    if (session.done) finish();
+    else glideTo(session.current!.time);
+    showCurrent();
+    rerender();
   };
   useEffect(() => {
     if (ctx.source !== 'simulator') return;
@@ -187,7 +200,7 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
   const primaryNext = finished && session.complete;
   useStepKeys(finished ? (primaryNext ? onNext : again) : null, finished ? again : listenToggle);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'ArrowUp' && !e.repeat && !finished && (e.preventDefault(), hear());
+    const onKey = (e: KeyboardEvent) => e.key === 'ArrowUp' && !e.repeat && !finished && !isTyping(e.target) && (e.preventDefault(), hear());
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
@@ -219,7 +232,9 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
               {' '}
               ({session.notesDone + 1} of {session.notesTotal})
             </span>
-            {session.stuck >= 3 ? (
+            {apart ? (
+              <span className="bad-text"> Right notes. Now press them together.</span>
+            ) : session.stuck >= 3 ? (
               <span> Not that one: look for the {left.length > 1 ? 'lit keys' : 'lit key'}.</span>
             ) : (
               session.wrong > 0 && <span className="bad-text"> {plural(session.wrong, 'wrong key')}</span>
@@ -233,14 +248,14 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
             <div className="result-line">
               <div className="grow">
                 <b className="head">
-                  {ctx.source === 'simulator' ? 'That is how it goes' : !session.complete ? `You played ${ft.total} of ${session.groups.length}` : ft.clean === ft.total ? 'Every note right first time' : 'You played it through'}
+                  {ctx.source === 'simulator' ? 'That is how it goes' : !session.complete ? `You played ${ft.total} of ${session.notesTotal} notes` : ft.clean === ft.total ? 'Every note right first time' : 'You played it through'}
                 </b>
                 <p className="muted small">
                   {ctx.source === 'simulator'
                     ? 'The simulated pianist played this. Choose what you play on, at the top, to do it yourself.'
                     : !session.complete
                       ? 'Play it from the start to finish this step.'
-                      : `${ft.clean} of ${ft.total} right first time.${ft.clean / Math.max(1, ft.total) < 0.8 ? ' Once more will help it stick.' : ''}`}
+                      : `${ft.clean} of ${ft.total} notes right first time.${ft.clean / Math.max(1, ft.total) < 0.8 ? ' Once more will help it stick.' : ''}`}
                 </p>
               </div>
               <button type="button" className={`btn large${primaryNext ? '' : ' primary'}`} onClick={again}>

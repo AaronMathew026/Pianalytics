@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from playing import play_bar
 from pianalytics.analysis import bar_features, build_fallback_guide
 from pianalytics.claude_worker import (ClaudeError, ClaudeReply, guide_output_schema, guide_prompt, plan_output_schema, plan_prompt,
                                       run_claude)
@@ -15,7 +16,9 @@ from pianalytics.course_plan import build_fallback_plan
 from pianalytics.midigen import generate_test_piece
 from pianalytics.score import parse_midi
 from pianalytics.server import create_app
+from pianalytics.mastery import SectionState
 from pianalytics.simulate import PerformerProfile, simulate_performance
+from pianalytics.starters import starter_midi
 from pianalytics.store import DB_NAME, Store
 from pianalytics.takes import Passage, align_performance
 from pianalytics.teaching import Teacher
@@ -482,8 +485,9 @@ def test_server_endpoints_and_ws_feedback(tmp_path):
         ws.send_json({"type": "start", "piece_id": pid, "first_bar": s1["first_bar"], "last_bar": s1["first_bar"],
                       "tempo_percent": 100, "source": "virtual", "lead_in": 0.0})
         assert ws.receive_json()["type"] == "started"
+        play_bar(ws, client, pid, s1["first_bar"])
         ws.send_json({"type": "note", "kind": "on", "pitch": 21})
-        time.sleep(0.5)
+        time.sleep(0.3)
         ws.send_json({"type": "stop"})
         while (m := ws.receive_json())["type"] != "result":
             pass
@@ -540,3 +544,19 @@ def test_concurrent_first_requests_do_not_race(setup):
     with ThreadPoolExecutor(8) as pool:
         results = [f.result(timeout=30) for f in [pool.submit(c) for c in calls]]
     assert len(results) == 24 and t.guide(piece.id).generator.kind == "fallback"
+
+
+def test_a_quick_guide_by_older_rules_is_made_again_and_progress_stays(tmp_path):
+    store = Store(tmp_path / DB_NAME)
+    pid = store.import_piece(starter_midi("twinkle"), "twinkle.mid")[0].id
+    teacher = Teacher(store, lambda: date(2026, 12, 1))
+    old = teacher.guide(pid).model_dump(mode="json")
+    states = teacher.states(pid)
+    states[0] = SectionState(states[0].section_id, "learning", 70)
+    store.save_mastery(pid, states)
+    old["sections"][0]["fingering"] = []
+    store.set_guide(pid, "done", guide=old, generator="fallback", model=None)  # as 2.3 left it
+    assert teacher.guide(pid).sections[0].fingering and teacher.states(pid)[0].rung == 70
+    # one that Claude wrote is left alone
+    store.set_guide(pid, "done", guide=old, generator="model", model="claude")
+    assert teacher.guide(pid).sections[0].fingering == []

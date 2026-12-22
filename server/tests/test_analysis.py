@@ -1,6 +1,7 @@
 import pytest
 
-from pianalytics.analysis import bar_features, bar_heat, build_fallback_guide, scale_fingering, split_sections
+from pianalytics.analysis import bar_features, bar_heat, build_fallback_guide, split_sections
+from pianalytics.fingering import line_fingering
 from pianalytics.guide import validate_guide
 from pianalytics.midigen import GenNote, build_midi, generate_test_piece
 from pianalytics.score import parse_midi
@@ -13,16 +14,9 @@ def piece():
     return parse_midi(generate_test_piece(minutes=2)[0])  # 64 bars of 8-bar phrases
 
 
-def test_scale_fingering_c_major():
-    c_major = [60, 62, 64, 65, 67, 69, 71, 72]
-    assert scale_fingering(c_major, "R") == [1, 2, 3, 1, 2, 3, 4, 5]
-    assert scale_fingering(c_major[::-1], "R") == [5, 4, 3, 2, 1, 3, 2, 1]
-    assert scale_fingering([48, 47, 45, 43, 41, 40, 38, 36], "L") == [1, 2, 3, 1, 2, 3, 4, 5]
-
-
 def test_thumb_never_on_black_key_in_outward_lines():
     line = [66, 68, 70, 71, 73, 75, 77, 78]  # F# major, all but two black keys
-    for p, f in zip(line, scale_fingering(line, "R")):
+    for p, f in zip(line, line_fingering(line, "R")):
         assert not (f == 1 and p % 12 in (1, 3, 6, 8, 10))
 
 
