@@ -114,7 +114,7 @@ def collect_until_result(ws, limit=200):
     for _ in range(limit):
         m = ws.receive_json()
         msgs.append(m)
-        if m["type"] in ("result", "error"):
+        if m["type"] in ("result", "discarded", "error"):
             return msgs
     raise AssertionError("no result")
 
@@ -133,21 +133,41 @@ def test_ws_simulated_perfect_take(client_and_piece):
     lat = result["latency_ms"]
     # input stamp -> WebSocket send, server side, for the 4 note-ons and 4 note-offs
     assert lat["count"] == 8 and lat["max"] < 20.0, lat
-    assert client.get(f"/api/pieces/{pid}/takes").json()["takes"][0]["id"] == result["take_id"]
+    # the simulated pianist's playing is a demonstration: nobody practised
+    assert result["demo"] is True and result["take_id"] is None and result["reward"]["xp"]["total"] == 0
+    assert client.get(f"/api/pieces/{pid}/takes").json()["takes"] == []
+    home = client.get("/api/home").json()
+    assert home["profile"]["takes"] == 0 and home["profile"]["streak"]["current"] == 0 and home["goal"]["done"] == 0
 
 
 def test_ws_virtual_keyboard_and_stop(client_and_piece):
     client, pid = client_and_piece
     with client.websocket_connect("/ws/play") as ws:
-        ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 5.0})
+        ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 0.0})
         assert ws.receive_json()["type"] == "started"
         ws.send_json({"type": "note", "kind": "on", "pitch": 61, "velocity": 64})
         m = ws.receive_json()
         assert m["type"] == "judgement" and m["verdict"] == "wrong" and "wall_ms" in m
+        time.sleep(0.45)  # the first two notes, a quarter of a second apart, have gone by
         ws.send_json({"type": "stop"})
         msgs = collect_until_result(ws)
     result = msgs[-1]
-    assert result["summary"]["miss"] == 4 and result["summary"]["wrong"] == 1
+    assert 1 <= result["summary"]["miss"] <= 3 and result["summary"]["wrong"] == 1  # what came after the stop is not held against anyone
+    assert client.get("/api/home").json()["days"][0]["seconds"] < 1.0  # time played, not the passage's length
+
+
+def test_ws_a_take_nobody_played_is_not_a_take(client_and_piece):
+    client, pid = client_and_piece
+    with client.websocket_connect("/ws/play") as ws:
+        for note in (False, True):  # silence; and a stray key during the count-in
+            ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 5.0})
+            assert ws.receive_json()["type"] == "started"
+            if note:
+                ws.send_json({"type": "note", "kind": "on", "pitch": 61, "velocity": 64})
+            ws.send_json({"type": "stop"})
+            assert collect_until_result(ws)[-1] == {"type": "discarded", "stopped_early": True, "source": "virtual"}
+    home = client.get("/api/home").json()
+    assert home["profile"]["takes"] == 0 and home["days"] == []
 
 
 def test_ws_errors(client_and_piece, monkeypatch):
@@ -289,7 +309,12 @@ def test_ws_pause_and_resume_a_take_which_then_does_not_count_for_the_ladder(cli
         msgs = collect_until_result(ws)
     verdicts = [m["verdict"] for m in msgs if m["type"] == "judgement"]
     assert verdicts == ["good"] * 4  # the simulator paused with the take
-    result = msgs[-1]
+    with client.websocket_connect("/ws/play") as ws:
+        ws.send_json({"type": "start", "piece_id": pid, "source": "virtual", "lead_in": 0.0})
+        ws.send_json({"type": "note", "kind": "on", "pitch": 60})
+        ws.send_json({"type": "pause"})
+        ws.send_json({"type": "resume"})
+        result = collect_until_result(ws)[-1]
     assert result["progress"]["gated_run"] is False  # a paused run is practice
     take = client.get(f"/api/pieces/{pid}/takes/{result['take_id']}").json()
     assert take["paused"] is True

@@ -18,6 +18,8 @@ Server -> client:
     {"type": "note_off", "pitch", "time"}
     {"type": "paused", "time"} / {"type": "resumed", "time"}   (take time; a paused take never counts for the ladder)
     {"type": "result", "take_id", "summary", "feedback"?, "latency_ms"}
+        A result with "demo": true was the simulated pianist's: judged and shown, never kept or rewarded.
+    {"type": "discarded", "stopped_early", "source"}   (instead of a result: nothing was played, or the music never began)
     {"type": "listening", "source", "port"?}
     {"type": "input", "kind": "on" | "off", "pitch", "velocity"}   (while listening)
     {"type": "pedal", "down": bool}   (the sustain pedal, in a take or while listening)
@@ -42,7 +44,7 @@ from collections.abc import Callable
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from .inputs import MidiOptions, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs, open_midi_source
+from .inputs import MAX_AGE_MS, MidiOptions, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs, open_midi_source
 from .score import Score
 from .aligner import AlignerConfig
 from .live import LiveSession
@@ -112,6 +114,9 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if src is not None:
                 await run_in_threadpool(src.stop)
             meta = cur["meta"]
+            if not take["played"] or not take["summary"]["expected"]:  # nothing was played, or it ended before the first note: not a take
+                out.put_nowait({"type": "discarded", "stopped_early": take["stopped_early"], "source": meta["source"]})
+                return
             latency = _latency_stats(s.latencies_ms)
             take["latency_ms"] = latency
             take["source"] = meta["source"]
@@ -198,8 +203,9 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             passage = Passage(first, last, tempo, max(0.0, min(15.0, float(req.get("lead_in", 2.0)))), hands)
             prefs = await run_in_threadpool(settings)
             th = prefs.thresholds()
-            session = LiveSession(score, passage, AlignerConfig.live(th["good_ms"], th["outer_ms"], prefs.midi.follow))
             kind = req.get("source", "virtual")
+            delay = {"simulator": 0.0, "midi": prefs.midi.latency_ms}.get(kind, MAX_AGE_MS) / 1000.0
+            session = LiveSession(score, passage, AlignerConfig.live(th["good_ms"], th["outer_ms"], prefs.midi.follow), delay)
             source: NoteSource
             if kind == "simulator":
                 profile = PerformerProfile.perfect() if req.get("profile") == "perfect" else PerformerProfile.learner(seed=int(req.get("seed", 0)))

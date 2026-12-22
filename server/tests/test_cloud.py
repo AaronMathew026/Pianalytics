@@ -177,6 +177,76 @@ def test_the_later_edit_wins_whichever_syncs_first(two):
     assert a.store.piece(PID).title == b.store.piece(PID).title == "Later"
 
 
+def test_playing_elsewhere_does_not_undo_a_rename(two):
+    a, b = two
+    a.store.update_piece(PID, {"title": "Clair de Lune", "favourite": True}, now_ms() + 1000)
+    a.sync()
+    b.take("t2")
+    b.store.mark_played(PID, "2099-01-01T00:00:00+00:00")
+    b.sync()
+    a.sync()
+    for d in (a, b):
+        assert d.store.piece(PID).title == "Clair de Lune" and d.store.piece(PID).favourite
+
+
+def test_mastery_from_both_devices_is_merged(two):
+    a, b = two
+    a.store.save_mastery(PID, [SectionState("s2", "learning", 70, ("2026-12-08",))])
+    b.store.save_mastery(PID, [SectionState("s2", "learning", 100, ("2026-12-09",), lapses=1)])
+    for d in (a, b, a):
+        d.sync()
+    got = a.store.mastery(PID)[1]
+    assert got == b.store.mastery(PID)[1]
+    assert (got.status, got.rung, got.clean_days, got.lapses) == ("mastered", 100, ("2026-12-08", "2026-12-09"), 1)
+    assert [d.sync()["sent"] for d in (a, b)] == [0, 0]
+
+
+def test_a_new_device_gets_the_progress_of_pieces_that_arrive_last(tmp_path, server):
+    a, b = Device(tmp_path / "a", server), Device(tmp_path / "b", server)
+    a.sign_in()
+    ids = []
+    for k in range(6):  # two pages and more, each piece written after what belongs to it
+        piece, _ = a.store.import_piece(build_midi([GenNote(50 + k + i % 9, float(i), 1.0, "R") for i in range(64)], bpm=120), f"{k}.mid")
+        ids.append(piece.id)
+        st = a.teacher.states(piece.id)
+        a.store.save_mastery(piece.id, [SectionState(s.section_id, "mastered", 100, (), "2026-12-01", "2026-12-01") for s in st])
+        a.store.save_lesson(piece.id, {"sections": {}})
+    a.sync()
+    for i in ids:
+        a.store.update_piece(i, {"favourite": True}, now_ms() + 1000)
+    a.sync()
+    b.sign_in()
+    b.sync()
+    for i in ids:
+        assert b.store.mastery(i) == a.store.mastery(i) and b.store.lesson(i) is not None
+
+
+def test_practice_after_a_deletion_elsewhere_brings_the_whole_piece_back(two, tmp_path, server):
+    a, b = two
+    a.store.delete_piece(PID)
+    a.sync()
+    b.take("t2")
+    b.store.mark_played(PID, "2099-01-01T00:00:00+00:00")
+    b.sync()
+    a.sync()
+    c = Device(tmp_path / "c", server)
+    c.sign_in()
+    c.sync()
+    for d in (a, b, c):
+        assert {t["id"] for t in d.store.takes(PID)} == {"t1", "t2"} and d.store.mastery(PID)[0].status == "mastered"
+
+
+def test_a_deletion_wins_over_practice_before_it(two):
+    a, b = two
+    b.take("t2")
+    b.store.mark_played(PID)
+    a.store.delete_piece(PID)
+    a.store.set_cloud()
+    a.sync()
+    b.sync()
+    assert b.store.pieces() == []
+
+
 def test_deleting_a_piece_travels_and_keeps_the_xp(two):
     a, b = two
     a.store.delete_piece(PID)

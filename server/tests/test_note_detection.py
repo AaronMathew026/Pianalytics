@@ -8,6 +8,11 @@ import pytest
 from pianalytics.aligner import Aligner, AlignerConfig, ExpectedNote, Verdict, summarize
 from pianalytics.coach import coach
 from pianalytics.inputs import MidiInputSource, MidiOptions, NoteEvent, NoteFilter, pick_port
+from pianalytics.live import LiveSession
+from pianalytics.mastery import check_run
+from pianalytics.midigen import GenNote, build_midi
+from pianalytics.score import parse_midi
+from pianalytics.takes import Passage
 
 LIVE = AlignerConfig.live()
 
@@ -123,3 +128,44 @@ def test_a_wrong_note_says_what_was_written(played, says):
     # the miss that goes with it is the same slip, so the coach should talk about the slip
     f = coach(summary, section=None, streaks={1: 1}, beat_seconds=0.5, take_tempo_percent=50, clean_run=False)
     assert says in f.diagnosis
+
+
+# -- what the review found ------------------------------------------------------------------------------------
+def _run(lag_ms, *, latency_ms=0, tick=0.005, notes=48):
+    """A player ``lag_ms`` off the beat, on a setup that delivers every note ``latency_ms`` after it was played."""
+    score = parse_midi(build_midi([GenNote([60, 62, 64, 65, 67, 69, 71, 72][i % 8], i * 0.5, 0.4, "R") for i in range(notes)], bpm=120))
+    session = LiveSession(score, Passage(1, len(score.bars)), AlignerConfig.live(), latency_ms / 1000)
+    session.start(0.0)
+    clock = [0.0]
+    keys = NoteFilter(MidiOptions(latency_ms=latency_ms), clock=lambda k, p, v: NoteEvent(k, p, v, clock[0]))
+    due = [(e.time + (lag_ms + latency_ms) / 1000, e.pitch) for e in session.expected]
+    t = 0.0
+    while not session.due(t):
+        while due and due[0][0] <= t:
+            clock[0], pitch = due.pop(0)
+            for ev in keys.message(0x90, pitch, 80) + keys.message(0x80, pitch, 0):
+                session.on_event(ev)
+        session.tick(t)
+        t += tick
+    return session.finish(t)
+
+
+@pytest.mark.parametrize("latency", [0, 100, 150, 250])
+def test_a_calibrated_delay_costs_nothing(latency):
+    s = _run(0, latency_ms=latency)["summary"]
+    assert (s["good"], s["wrong"], s["miss"]) == (48, 0, 0)
+    late = _run(100, latency_ms=latency)["summary"]
+    assert late["note_accuracy"] == 1.0 and late["late"] == 48  # and the late window is all there
+
+
+@pytest.mark.parametrize("lag", [-180, 150, 200])
+def test_someone_off_the_beat_from_the_first_note_is_followed(lag):
+    s = _run(lag)["summary"]
+    assert s["note_accuracy"] > 0.9 and s["good"] == 0
+
+
+def test_a_run_judged_good_is_not_refused_for_its_timing():
+    s = _run(45)["summary"]
+    assert s["good"] == 48 and check_run(s, 120).clean
+    r = check_run(_run(100)["summary"], 120)
+    assert not r.clean and r.reasons == ["a steady 100 ms late (need within 60)"]

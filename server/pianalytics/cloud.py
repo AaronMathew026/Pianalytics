@@ -7,7 +7,9 @@ Everything works without an account. Signed in, a sync does this, and can be sto
   2. push whatever is new or different here. ``sync_state`` holds the hash of each record as last agreed with the
      server, so changes are found by comparing, and nothing else in the app has to remember to mark them.
 
-When a document changed on both sides, the later change wins. Takes, reviews and activity only ever add up.
+When a document changed on both sides, the later change wins, except a section's mastery, which is merged so that
+nothing earned on either device is lost. Takes, reviews and activity only ever add up. A deletion wins over what
+was there before it, but not over practice done after it: then the piece comes back, with everything it had here.
 Pieces are known to the server by the full SHA-256 of their file.
 """
 from __future__ import annotations
@@ -20,7 +22,7 @@ import platform
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Response
@@ -28,7 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from . import __version__
 from .guide import GuideError, validate_guide
-from .mastery import SectionState
+from .mastery import SectionState, merge_states
 from .settings import DEVICE_SECTIONS, SECTIONS
 from .store import PieceError, Store, now_ms
 from .teaching import Teacher
@@ -135,10 +137,10 @@ class Records:
         where, args = (" WHERE p.sha256 = ?", (only,)) if only else ("", ())
         for p in pieces:
             d = p.to_dict()
-            data = {k: d[k] for k in ("title", "composer", "tags", "favourite", "source_file", "imported_at", "last_played_at", "bars", "notes",
+            data = {k: d[k] for k in ("title", "composer", "tags", "favourite", "source_file", "imported_at", "bars", "notes",
                                       "duration_s", "key", "bpm")}
             sha = p.sha256
-            out["piece", sha] = {"piece": sha, "updated_at": max(p.updated_at, _ms(p.last_played_at), _ms(p.imported_at)), "data": data}
+            out["piece", sha] = {"piece": sha, "updated_at": max(p.updated_at, _ms(p.imported_at)), "data": data}
             for name, row in (("guide", self.store.guide(p.id)), ("plan", self.store.plan(p.id))):
                 if row and row["content"] and row["generator"] == "model" and row["status"] == "done":  # the quick guide is rebuilt anywhere
                     out[name, sha] = {"piece": sha, "updated_at": _ms(row["updated_at"]), "data": {"content": row["content"], "model": row["model"]}}
@@ -214,35 +216,38 @@ class Records:
         self.store.set_cloud(docs=0, append=0)
 
     def forget_piece(self, sha: str) -> None:
+        """Nothing about this piece counts as agreed any more: what is here goes up again."""
         with self._db() as db, db:
             db.execute("DELETE FROM sync_state WHERE key = ? OR key LIKE ?", (sha, sha + "/%"))
+            db.execute("DELETE FROM sync_state WHERE collection = 'take' AND key IN (SELECT id FROM takes WHERE piece_id = ?)", (sha[:16],))
             db.execute("DELETE FROM sync_state WHERE collection = 'review' AND key LIKE ?", (sha[:16] + "/%",))
 
     # what comes from the server
     def add_piece(self, midi: bytes, data: dict) -> None:
         self.store.import_piece(midi, str(data.get("source_file") or "piece.mid"), str(data.get("title") or "") or None)
 
-    def apply_doc(self, r: dict) -> None:
-        """Take over one document. Raises ValueError/KeyError if it makes no sense here (it is then skipped)."""
+    def apply_doc(self, r: dict, merge: bool = False) -> bool:
+        """Take over one document; ``merge``: it also changed here. False if it does not fit what is here (yet).
+        Raises ValueError/KeyError if it makes no sense."""
         c, key, data, at = r["collection"], r["key"], r["data"], r["updated_at"]
         if c == "settings":
             if key in SECTIONS and key not in DEVICE_SECTIONS and data is not None:
                 self.store.update_settings({key: data["value"] if set(data) == {"value"} else data}, at)
-            return
+            return True
         sha = key.split("/")[0]
         pid = sha[:16]
         piece = self.store.piece(pid)
         if piece is None or piece.sha256 != sha:
-            return
+            return data is None
         if c == "piece":
             if data is None:
                 self.store.delete_piece(pid)
-                return
+                return True
             self.store.update_piece(pid, {"title": str(data["title"])[:200], "composer": str(data.get("composer", ""))[:120],
                                           "tags": [str(t)[:40] for t in data.get("tags", [])][:20], "favourite": bool(data.get("favourite")),
-                                          "imported_at": data["imported_at"], "last_played_at": data.get("last_played_at")}, at)
+                                          "imported_at": data["imported_at"]}, at)
         elif data is None:
-            return  # a course or a section map that was replaced: its replacement is a record of its own
+            pass  # a course or a section map that was replaced: its replacement is a record of its own
         elif c == "guide":
             guide = validate_guide(data["content"], sha256=sha, bars=piece.bars)
             with self.teacher._guide_lock:
@@ -256,10 +261,13 @@ class Records:
             guide = self.teacher.guide(pid, queue_model=False)
             sec = guide.section(data["section_id"])
             if (sec.first_bar, sec.last_bar) != (data["first_bar"], data["last_bar"]):
-                return
+                return False  # another course's sections
+            new = SectionState.from_dict(data)
             with self.teacher._take_lock:
                 states = self.teacher.states(pid, guide)
-                self.store.save_mastery(pid, [SectionState.from_dict(data) if s.section_id == sec.id else s for s in states])
+                states = [(merge_states(s, new) if merge else new) if s.section_id == sec.id else s for s in states]
+                self.store.save_mastery(pid, states, datetime.fromtimestamp(at / 1000, timezone.utc).isoformat(timespec="milliseconds"))
+        return True
 
     def apply_addition(self, r: dict) -> None:
         c, key, data = r["collection"], r["key"], r["data"]
@@ -270,6 +278,8 @@ class Records:
                 db.execute("INSERT OR IGNORE INTO activity (id, kind, day, created_at, piece_id, xp, score, seconds, detail_json)"
                            " VALUES (?,?,?,?,?,?,?,?,?)", (key, str(data["kind"]), str(data["day"]), str(data["created_at"]), (data.get("piece") or "")[:16] or None,
                                                            int(data["xp"]), int(data["score"]), float(data["seconds"]), json.dumps(data.get("detail") or {})))
+            if data["kind"] == "take" and data.get("piece"):
+                self.store.mark_played(data["piece"][:16], str(data["created_at"]))
             return
         pid = (r["piece"] or "")[:16]
         if self.store.piece(pid) is None:
@@ -377,25 +387,33 @@ class Cloud:
         return await self.status() | {"received": got, "sent": sent}
 
     async def _pages(self, kind: str):
+        since = (await run_in_threadpool(self.store.cloud)).get(kind, 0)
         while True:
-            since = (await run_in_threadpool(self.store.cloud)).get(kind, 0)
             page = await self.call("GET", f"sync/pull?kind={kind}&since={since}")
             if page["rev"] < since:  # the server was put back to an earlier backup: compare everything again
                 await run_in_threadpool(self.records.start_again)
                 raise CloudError("the server was restored from a backup: sync again")
-            yield page["records"]
-            await run_in_threadpool(lambda: self.store.set_cloud(**{kind: page["rev"]}))
+            yield page["records"], page["rev"]
             if not page["more"]:
                 return
+            since = page["rev"]
 
     async def _pull(self) -> int:
         n = 0
-        async for records in self._pages("docs"):
-            # a piece before what belongs to it, a course before its sections' mastery
-            order = {"piece": 0, "guide": 1, "plan": 2}
-            for r in sorted(records, key=lambda r: order.get(r["collection"], 3)):
-                n += await self._take_doc(r)
-        async for records in self._pages("append"):
+        # all documents first, then in order: a piece before what belongs to it, a course before its sections' mastery.
+        # The cursor moves only once they are all in, so an interrupted sync starts this part again.
+        docs, head = [], 0
+        async for records, head in self._pages("docs"):
+            docs += records
+        order = {"piece": 0, "guide": 1, "plan": 2}
+        waiting = []
+        for r in sorted(docs, key=lambda r: order.get(r["collection"], 3)):
+            took = await self._take_doc(r)
+            if took is None:
+                waiting.append(r["rev"])
+            n += took or 0
+        await run_in_threadpool(lambda: self.store.set_cloud(docs=min([head, *(rev - 1 for rev in waiting)])))
+        async for records, rev in self._pages("append"):
             def apply():
                 for r in records:
                     try:
@@ -403,21 +421,33 @@ class Cloud:
                     except (KeyError, TypeError, ValueError) as exc:
                         log.warning("skipped %s/%s: %s", r["collection"], r["key"], exc)
                 self.records.agree([(r["collection"], r["key"], "", r["updated_at"]) for r in records])
+                self.store.set_cloud(append=rev)
                 return len(records)
             n += await run_in_threadpool(apply)
         return n
 
-    async def _take_doc(self, r: dict) -> int:
+    async def _take_doc(self, r: dict) -> int | None:
+        """1: taken over. 0: what is here stays. None: it could not be used yet, ask for it again next time."""
         c, key = r["collection"], r["key"]
         scope = "" if c == "settings" else key.split("/")[0]
 
         def mine():
             return self.records.docs(scope).get((c, key)), self.records.agreed(c, key)
         here, agreed = await run_in_threadpool(mine)
+        merge = False
         if here is not None:
-            changed_here = agreed is None or agreed[0] != _hash(here["data"])
-            if changed_here and here["updated_at"] > r["updated_at"] and _hash(here["data"]) != _hash(r["data"]):
-                return 0  # the change here is the later one: it goes up in a moment
+            if c == "piece" and r["data"] is None:
+                piece = await run_in_threadpool(self.store.piece, key[:16])
+                if max(here["updated_at"], _ms(piece.last_played_at)) > r["updated_at"]:  # used since it was deleted elsewhere
+                    def keep():
+                        self.records.forget_piece(key)
+                        self.records.agree([(c, key, "", r["updated_at"])])
+                    await run_in_threadpool(keep)
+                    return 0
+            elif (agreed is None or agreed[0] != _hash(here["data"])) and _hash(here["data"]) != _hash(r["data"]):  # changed on both sides
+                merge = c == "mastery" and r["data"] is not None
+                if not merge and here["updated_at"] > r["updated_at"]:
+                    return 0  # the change here is the later one: it goes up in a moment
         elif agreed is not None and agreed[0] != "deleted" and c == "piece" and r["data"] is not None:
             return 0  # deleted here since: that goes up instead
         if c == "piece" and r["data"] is not None and await run_in_threadpool(self.store.piece, key[:16]) is None:
@@ -429,22 +459,26 @@ class Cloud:
             except CloudError as exc:
                 if exc.status != 404:
                     raise
-                return 0
+                return None
             except PieceError as exc:
                 log.warning("skipped piece %s: %s", key[:16], exc)
                 return 0
 
         def apply():
             try:
-                self.records.apply_doc(r)
+                fits = self.records.apply_doc(r, merge)
             except (GuideError, KeyError, TypeError, ValueError) as exc:
                 log.warning("skipped %s/%s: %s", c, key[:16], exc)
+                return 0
+            if not fits:
+                return 0  # not agreed on, so nothing here is ever taken for the server's copy
             if c == "piece" and r["data"] is None:
                 self.records.forget_piece(key)
             now = self.records.docs(scope).get((c, key))
-            self.records.agree([(c, key, _hash(now["data"] if now else None), r["updated_at"])])
-        await run_in_threadpool(apply)
-        return 1
+            agreed_on = r["data"] if merge else now["data"] if now else None  # after a merge the outcome still has to go up
+            self.records.agree([(c, key, _hash(agreed_on), r["updated_at"])])
+            return 1
+        return await run_in_threadpool(apply)
 
     async def _push(self) -> int:
         def changes():

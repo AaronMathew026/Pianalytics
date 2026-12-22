@@ -2,18 +2,20 @@
 organising the library, and saving a recording as a piece."""
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .achievements import achievements
 from .gamify import DRILL_XP, xp_for_drill
 from .midigen import GenNote, build_midi
+from .starters import BY_ID, STARTERS, starter_midi
 from .store import Store, now_ms
 from .teaching import Teacher
 
@@ -214,6 +216,53 @@ def register_me(app: FastAPI, store: Store, teacher: Teacher, today: Callable[[]
         name = re.sub(r"[^A-Za-z0-9 _.-]", "", piece.title).strip()[:80] or "piece"
         return Response(await run_in_threadpool(store.midi_bytes, piece_id), media_type="audio/midi",
                         headers={"Content-Disposition": f'attachment; filename="{name}.mid"'})
+
+    @app.get("/api/pieces/{piece_id}/roll")
+    async def roll(piece_id: str, response: Response, first: int = 1, last: int = 0, limit: int = Query(600, ge=1, le=2000)):
+        """The notes for a small picture: ``[start, end, pitch, right hand?]`` in seconds from bar ``first``. A long
+        passage is thinned evenly to ``limit`` notes."""
+        def build():
+            score = store.score(piece_id)
+            a = max(1, min(first, len(score.bars)))
+            b = max(a, min(last or len(score.bars), len(score.bars)))
+            t0 = score.bar(a).start
+            notes = score.notes_in_bars(a, b)
+            step = max(1.0, len(notes) / limit)
+            picked = [notes[int(i * step)] for i in range(int(len(notes) / step))]
+            return {"duration": round(score.bar(b).end - t0, 3),
+                    "notes": [[round(n.start - t0, 3), round(n.end - t0, 3), n.pitch, int(n.hand == "R")] for n in picked]}
+        try:
+            out = await run_in_threadpool(build)
+        except KeyError:
+            raise HTTPException(404, "no such piece") from None
+        response.headers["Cache-Control"] = "private, max-age=86400"  # a piece's notes never change
+        return out
+
+    @app.get("/api/starters")
+    async def starters():
+        """The pieces that come with the app, easiest first; ``piece_id`` once one is in the library."""
+        def build():
+            here = {p.id for p in store.pieces()}
+            out = []
+            for s in STARTERS:
+                pid = hashlib.sha256(starter_midi(s.id)).hexdigest()[:16]
+                out.append(s.to_dict() | {"piece_id": pid if pid in here else None})
+            return {"starters": out}
+        return await run_in_threadpool(build)
+
+    @app.post("/api/starters/{starter_id}", status_code=201)
+    async def add_starter(starter_id: str):
+        s = BY_ID.get(starter_id)
+        if s is None:
+            raise HTTPException(404, "no such piece")
+
+        def save():
+            piece, created = store.import_piece(starter_midi(s.id), f"{s.id}.mid", s.title)
+            if created:
+                piece = store.update_piece(piece.id, {"composer": s.composer})
+            teacher.guide(piece.id, queue_model=False)
+            return {"piece": piece.to_dict(), "created": created}
+        return await run_in_threadpool(save)
 
     @app.post("/api/recordings", status_code=201)
     async def save_recording(f: Recording):

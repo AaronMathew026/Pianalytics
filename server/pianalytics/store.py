@@ -391,8 +391,10 @@ class Store:
         return score
 
     def mark_played(self, piece_id: str, when: str | None = None) -> None:
+        """Played now, or at ``when`` (a take from another device), which never moves the date back."""
+        when = when or now_iso()
         with closing(self._connect()) as db, db:
-            db.execute("UPDATE pieces SET last_played_at = ? WHERE id = ?", (when or now_iso(), piece_id))
+            db.execute("UPDATE pieces SET last_played_at = ? WHERE id = ? AND (last_played_at IS NULL OR last_played_at < ?)", (when, piece_id, when))
 
     def delete_piece(self, piece_id: str) -> bool:
         with closing(self._connect()) as db, db:
@@ -477,13 +479,17 @@ class Store:
         return [SectionState(r["section_id"], r["status"], r["rung"], tuple(json.loads(r["clean_days"])), r["mastered_on"],
                              r["review_base"], r["review_index"], r["last_review"], r["lapses"]) for r in rows]
 
-    def save_mastery(self, piece_id: str, states: list[SectionState]) -> None:
+    def save_mastery(self, piece_id: str, states: list[SectionState], updated_at: str | None = None) -> None:
+        """Only the sections that changed are written, so ``updated_at`` says when each one last did."""
+        before = {s.section_id: s for s in self.mastery(piece_id)}
+        states = [s for s in states if before.get(s.section_id) != s]
+        when = updated_at or datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with closing(self._connect()) as db, db:
             db.executemany(
                 "INSERT OR REPLACE INTO mastery (piece_id, section_id, status, rung, clean_days, mastered_on, review_base,"
                 " review_index, last_review, lapses, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 [(piece_id, s.section_id, s.status, s.rung, json.dumps(list(s.clean_days)), s.mastered_on, s.review_base,
-                  s.review_index, s.last_review, s.lapses, now_iso()) for s in states])
+                  s.review_index, s.last_review, s.lapses, when) for s in states])
 
     def review_queue(self, today: date) -> list[dict]:
         """Every mastered section whose next review is due by ``today``, across all pieces, most overdue first."""

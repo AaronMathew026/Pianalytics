@@ -1,7 +1,9 @@
 """Mastery gate, tempo ladder and spaced review (teaching plan, "Mastery gate").
 
-* A run is *clean* when notes >= 95% correct, mean timing error within 8% of a beat, and the played tempo
-  within 8% of the tempo the run was meant to be at.
+* A run is *clean* when notes >= 95% correct, the timing is even and on the beat, and the played tempo is within
+  8% of the tempo the run was meant to be at. Even: on average within 8% of a beat of the player's own pulse. On
+  the beat: that pulse is no further than that from the music's. Neither limit is ever tighter than the window in
+  which a note counts as good, so a run whose notes were all judged good is never refused for its timing.
 * A section climbs its tempo ladder 50% -> 70% -> 100% with one clean, both-hands run through the whole
   section at the current rung.
 * A section is *mastered* after two clean runs at 100% on two different days. It then enters spaced review
@@ -29,6 +31,7 @@ class Thresholds:
     tempo_tolerance: float = 0.08  # fraction of the target tempo
     timing_tolerance: float = 0.08  # fraction of a beat, mean absolute offset
     clean_days_needed: int = 2
+    good_ms: float = 60.0  # the window in which a note is judged good
 
 
 DEFAULT = Thresholds()
@@ -47,7 +50,14 @@ def check_run(summary: dict, target_bpm: float, th: Thresholds = DEFAULT) -> Run
     if acc < th.note_accuracy:
         reasons.append(f"notes {acc:.0%} (need {th.note_accuracy:.0%})")
     timing = summary["timing_error_beats"]
-    if timing > th.timing_tolerance:
+    if summary.get("beat_ms"):
+        limit = max(th.good_ms, th.timing_tolerance * summary["beat_ms"])
+        spread, bias = summary["spread_ms"], summary["bias_ms"]
+        if spread > limit:
+            reasons.append(f"timing uneven, {spread:.0f} ms either side of your own pulse (need within {limit:.0f})")
+        if abs(bias) > limit:
+            reasons.append(f"a steady {abs(bias):.0f} ms {'late' if bias > 0 else 'early'} (need within {limit:.0f})")
+    elif timing > th.timing_tolerance:  # a summary without the parts
         reasons.append(f"timing off by {timing:.0%} of a beat on average (need within {th.timing_tolerance:.0%})")
     played = summary["played_bpm"]
     if target_bpm > 0 and abs(played - target_bpm) / target_bpm > th.tempo_tolerance:
@@ -140,6 +150,23 @@ def apply_run(state: SectionState, run_percent: int, check: RunCheck, today: dat
     else:
         events.append("clean at full tempo: one more clean run on another day to master it")
     return Outcome(new, events)
+
+
+_RANK = ("locked", "learning", "mastered", "retained")
+
+
+def merge_states(a: SectionState, b: SectionState, days_needed: int = DEFAULT.clean_days_needed) -> SectionState:
+    """One section practised on two devices that had not spoken: nothing earned on either is lost."""
+    days = tuple(sorted(set(a.clean_days) | set(b.clean_days)))
+    lapses = max(a.lapses, b.lapses)
+    if a.status == b.status == "mastered":  # the schedule of the later review
+        top = max(a, b, key=lambda s: (s.last_review or s.mastered_on or "", s.review_index))
+    else:
+        top = max(a, b, key=lambda s: _RANK.index(s.status))
+    out = replace(top, rung=max(a.rung, b.rung), clean_days=days, lapses=lapses)
+    if out.status == "learning" and len(days) >= days_needed:
+        out = replace(out, status="mastered", rung=100, mastered_on=days[-1], review_base=days[-1], review_index=0)
+    return out
 
 
 def mark_known(state: SectionState, day: str) -> SectionState:

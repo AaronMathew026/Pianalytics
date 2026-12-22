@@ -15,9 +15,11 @@ Rules (teaching plan, "Live listen"):
 
 Two live-play refinements are off by default (``AlignerConfig``) and switched on for real takes:
 
-  * ``follow``: the matching window drifts with the player. A steady lag (or a slowly slackening pulse) keeps
-    matching, up to ``follow`` seconds beyond the outer window, instead of turning every note into a wrong note
-    plus a miss. The verdict is still judged against the beat: such notes are EARLY or LATE, never GOOD;
+  * ``follow``: the matching window drifts with the player, up to ``follow`` seconds beyond the outer window, so a
+    slackening pulse keeps matching instead of turning every note into a wrong note plus a miss. Until the first
+    ``FIND_NOTES`` notes have matched the window is that wide on both sides, so someone who comes in late (or whose
+    setup lags) from the first note is found too. The verdict is still judged against the beat: such notes are
+    EARLY or LATE, never GOOD;
   * ``chord_spread``: once one note of a chord is played, the others stay open for this long, so a rolled chord
     counts as the chord.
 
@@ -91,6 +93,7 @@ class AlignerConfig:
         return cls(good_ms / 1000, outer_ms / 1000, follow=0.10 if follow else 0.0, chord_spread=0.16 if follow else 0.0)
 
 
+FIND_NOTES = 4  # matches before the window narrows to where the player is
 FOLLOW_RATE = 0.25  # weight of each new offset in the running drift
 CHORD_EPS = 0.035  # expected notes starting this close together are one chord
 SLIP_SEMITONES = 12  # a wrong note further than this from the written one is not a slip for it
@@ -107,6 +110,7 @@ class Aligner:
             times, idxs = self._by_pitch.setdefault(e.pitch, ([], []))
             times.append(e.time)
             idxs.append(i)
+        self._hits = 0
         self.drift = 0.0  # running estimate of how late (+) or early (-) the player is, seconds
         self._chord: list[int] = []  # expected index -> index of the first note of its chord
         for i, t in enumerate(self._times):
@@ -120,8 +124,7 @@ class Aligner:
     def note_on(self, pitch: int, t: float) -> list[Judgement]:
         """Score one played note at time ``t``. Returns misses closed by ``t`` first, then its verdict."""
         out = self.advance(t)
-        w = self.config.outer_window
-        early, late = w + max(0.0, -self.drift), w + max(0.0, self.drift)
+        early, late = self._window()
         reach = late + self.config.chord_spread
         best: int | None = None
         best_dist = 0.0
@@ -141,6 +144,7 @@ class Aligner:
             j_ = Judgement(Verdict.WRONG, pitch, t, bar=bar, hand=hand, written=self._written(pitch, t))
         else:
             self._matched[best] = True
+            self._hits += 1
             e = self.expected[best]
             offset = t - e.time
             if self.config.follow:
@@ -184,9 +188,16 @@ class Aligner:
         return (self._times[-1] if self._times else 0.0) + self.config.outer_window
 
     # -- helpers -------------------------------------------------------------------------------------
+    def _window(self) -> tuple[float, float]:
+        """How early and how late a note may be played now, seconds."""
+        w = self.config.outer_window
+        if self._hits < FIND_NOTES:
+            return w + self.config.follow, w + self.config.follow
+        return w + max(0.0, -self.drift), w + max(0.0, self.drift)
+
     def _closes(self, i: int) -> float:
         """When expected note ``i`` stops being playable."""
-        end = self._times[i] + self.config.outer_window + max(0.0, self.drift)
+        end = self._times[i] + self._window()[1]
         struck = self._struck.get(self._chord[i]) if self.config.chord_spread else None
         return end if struck is None else max(end, struck + self.config.chord_spread)
 
@@ -287,7 +298,8 @@ class TakeSummary:
     played_bpm: float
     bars: dict[int, BarStats]
     bias_ms: float = 0.0  # median signed offset of the hits: a steady lag is the player's pulse or the setup's delay
-    spread_ms: float = 0.0  # median distance from that bias: how even the timing is, whatever the lag
+    spread_ms: float = 0.0  # mean distance from that bias: how even the timing is, whatever the lag
+    beat_ms: float = 0.0  # one notated beat at the take tempo
 
     def to_dict(self) -> dict:
         return {
@@ -296,7 +308,7 @@ class TakeSummary:
             "note_accuracy": round(self.note_accuracy, 4),
             "timing_error_beats": round(self.timing_error_beats, 4),
             "tempo_ratio": round(self.tempo_ratio, 4), "played_bpm": round(self.played_bpm, 2),
-            "bias_ms": round(self.bias_ms, 1), "spread_ms": round(self.spread_ms, 1),
+            "bias_ms": round(self.bias_ms, 1), "spread_ms": round(self.spread_ms, 1), "beat_ms": round(self.beat_ms, 1),
             "bars": [b.to_dict() for b in sorted(self.bars.values(), key=lambda b: b.bar)],
         }
 
@@ -337,13 +349,14 @@ def summarize(expected: Sequence[ExpectedNote], judgements: Iterable[Judgement],
     denom = n_exp + totals["wrong"]
     ratio = _tempo_ratio(pairs)
     bias = median(offsets) if offsets else 0.0
-    spread = median(abs(o - bias) for o in offsets) if offsets else 0.0
+    spread = sum(abs(o - bias) for o in offsets) / len(offsets) if offsets else 0.0
     return TakeSummary(
         expected=n_exp, hits=hits, good=totals["good"], early=totals["early"], late=totals["late"],
         wrong=totals["wrong"], miss=totals["miss"],
         note_accuracy=hits / denom if denom else 1.0,
         timing_error_beats=(sum(map(abs, offsets)) / len(offsets) / beat_seconds) if offsets else 0.0,
         tempo_ratio=ratio, played_bpm=take_bpm * ratio, bars=bars, bias_ms=bias * 1000, spread_ms=spread * 1000,
+        beat_ms=beat_seconds * 1000,
     )
 
 

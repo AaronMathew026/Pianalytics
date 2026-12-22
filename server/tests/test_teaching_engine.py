@@ -1,4 +1,5 @@
 import json
+import time
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -375,7 +376,7 @@ class Today:
 
 def play(t: Teacher, score, piece_id, passage: Passage, profile: PerformerProfile, step="run"):
     take = align_performance(score, passage, simulate_performance(passage.timed_notes(score), profile))
-    return t.after_take(piece_id, passage, take, {"session_step": step, "source": "simulator"})
+    return t.after_take(piece_id, passage, take, {"session_step": step, "source": "midi"})
 
 
 def test_mastery_journey(setup):
@@ -479,8 +480,10 @@ def test_server_endpoints_and_ws_feedback(tmp_path):
     s1 = g["guide"]["sections"][0]
     with client.websocket_connect("/ws/play") as ws:
         ws.send_json({"type": "start", "piece_id": pid, "first_bar": s1["first_bar"], "last_bar": s1["first_bar"],
-                      "tempo_percent": 100, "source": "virtual", "lead_in": 0.2})
+                      "tempo_percent": 100, "source": "virtual", "lead_in": 0.0})
         assert ws.receive_json()["type"] == "started"
+        ws.send_json({"type": "note", "kind": "on", "pitch": 21})
+        time.sleep(0.5)
         ws.send_json({"type": "stop"})
         while (m := ws.receive_json())["type"] != "result":
             pass

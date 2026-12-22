@@ -16,7 +16,10 @@ RESUME_PREROLL = 1.0  # after a pause the take resumes this many seconds earlier
 
 
 class LiveSession:
-    def __init__(self, score: Score, passage: Passage, config: AlignerConfig | None = None):
+    def __init__(self, score: Score, passage: Passage, config: AlignerConfig | None = None, delay: float = 0.0):
+        """``delay``: how long (s) after it was played a note may still arrive here, already stamped with the
+        time it was played. Misses, and the end of the take, wait that long."""
+        self.delay = delay
         self.score = score
         self.passage = passage
         self.expected = passage.expected(score)
@@ -84,21 +87,31 @@ class LiveSession:
         """Called every few milliseconds: declares misses whose window closed."""
         if self.t0 is None or self.finished or self.paused:
             return []
-        t = perf - self.t0
+        t = perf - self.t0 - self.delay
         return [self._judgement_msg(j) for j in self.aligner.advance(t)]
 
     def due(self, perf: float) -> bool:
-        return self.t0 is not None and not self.paused and perf - self.t0 >= self.end_time
+        return self.t0 is not None and not self.paused and perf - self.t0 - self.delay >= self.end_time
 
     def finish(self, perf: float) -> dict:
-        """End the take: remaining notes become misses; returns the take record (played, judgements, summary)."""
+        """End the take; returns the take record (played, judgements, summary). Notes left over are misses, unless the
+        player stopped before reaching them: then the take is only the part that was played (``stopped_early``)."""
         self.finished = True
         if self.paused:
             perf = self.paused_at
         t_end = perf - self.t0 if self.t0 is not None else 0.0
-        self.aligner.finish()
+        expected = self.expected
+        early = bool(expected) and t_end < max(e.time for e in expected)
+        if early:
+            self.aligner.advance(t_end - self.delay)
+            reached = {j.expected_id for j in self.aligner.judgements}
+            expected = [e for e in expected if e.id in reached]
+        else:
+            self.aligner.finish()
         played = [PlayedNote(p, on, off if off is not None else max(on + 0.05, t_end), vel) for p, on, off, vel in self._played]
-        record = take_record(self.score, self.passage, self.expected, self.aligner, played)
+        record = take_record(self.score, self.passage, expected, self.aligner, played)
+        record["stopped_early"] = early
+        record["seconds"] = round(max(0.0, min(t_end, self.end_time - TAIL) - self.passage.lead_in), 1)
         return record | {"pedal": self.pedal} if self.pedal else record
 
     def _judgement_msg(self, j, ev: NoteEvent | None = None) -> dict:

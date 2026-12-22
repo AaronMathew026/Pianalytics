@@ -140,6 +140,9 @@ class NoteSource:
         pass
 
 
+MAX_AGE_MS = 100.0  # a browser note older than this is taken as this old: the take waits no longer for one
+
+
 class VirtualSource(NoteSource):
     """Events arrive as WebSocket messages, already on the loop thread."""
     name = "virtual"
@@ -156,7 +159,7 @@ class VirtualSource(NoteSource):
         if self._sink is None or kind not in ("on", "off", "pedal") or not 0 <= pitch <= 127:
             return
         ev = now_event(kind, pitch, max(0, min(127, velocity)))
-        age = max(-100.0, min(250.0, age_ms))
+        age = max(0.0, min(MAX_AGE_MS, age_ms))
         self._sink(replace(ev, t=ev.t - age / 1000.0) if age else ev)
 
     def stop(self) -> None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
@@ -58,6 +59,7 @@ class Teacher:
         self._lock = threading.Lock()  # guards the job queue
         self._guide_lock = threading.RLock()  # first-guide creation: concurrent requests and the background job
         self._take_lock = threading.Lock()  # mastery and streak updates are read-modify-write
+        self._offsets: deque[tuple[float, float]] = deque(maxlen=3)  # (bias, spread) of the latest takes on the piano
         self._queued: set[str] = set()
         self._requested: dict[str, dict] = {}  # piece -> {"plan": model, "generate": model} of a queued or running course
         self._step: dict[str, str] = {}  # piece -> "plan" | "generate" while its course is being written
@@ -316,7 +318,7 @@ class Teacher:
     def _thresholds(self) -> Thresholds:
         t = self.store.settings().thresholds()
         return Thresholds(note_accuracy=t["note_accuracy"], tempo_tolerance=t["tempo_tolerance"],
-                          timing_tolerance=t["timing_tolerance"])
+                          timing_tolerance=t["timing_tolerance"], good_ms=t["good_ms"])
 
     # -- after a take ------------------------------------------------------------------------------------
     def after_take(self, piece_id: str, passage: Passage, take: dict, meta: dict) -> dict:
@@ -325,6 +327,8 @@ class Teacher:
         score = self.store.score(piece_id)
         today = self.today()
         summary = take["summary"]
+        if meta.get("source") == "simulator":
+            return self._demo(guide, passage, score, summary)
         th = self._thresholds()
         try:
             section = guide.section_for_bar(passage.first_bar)
@@ -334,7 +338,7 @@ class Teacher:
             section = None
         # a gated run: the whole section, both hands, at a ladder tempo, played straight through (never paused)
         whole = (section is not None and passage.first_bar == section.first_bar and passage.last_bar == section.last_bar
-                 and passage.hands == "both" and int(passage.tempo_percent) in LADDER and not meta.get("paused"))
+                 and passage.hands == "both" and int(passage.tempo_percent) in LADDER and not meta.get("paused") and not take.get("stopped_early"))
         target_bpm = passage.take_bpm(score)
         check = check_run(summary, target_bpm, th)
         with self._take_lock:
@@ -373,14 +377,38 @@ class Teacher:
                 "score": points, "xp": award.total, "feedback": feedback.to_dict()})
             if review is not None:
                 self.store.add_review(piece_id, review[0], review[1], today.isoformat(), check.clean, take_id)
-            seconds = max(0.0, passage.end_time(score) - passage.lead_in)
+            seconds = take.get("seconds", max(0.0, passage.end_time(score) - passage.lead_in))
             profile = self.store.record_practice(today, points, award.total, seconds=seconds, piece_id=piece_id, take_id=take_id)
             self.store.mark_played(piece_id)
-        return {"take_id": take_id, "feedback": feedback.to_dict(),
+        return {"take_id": take_id, "feedback": feedback.to_dict(), "steady_offset_ms": self._steady_offset(meta.get("source"), summary),
                 "progress": {"clean": check.clean, "gate": check.reasons, "events": events, "gated_run": whole,
                              "section_id": section.id if section else None},
                 "reward": {"score": points, "xp": award.to_dict(), "level_before": profile["level_before"],
                            "level_after": profile["level_after"], "streak": profile["streak"]}}
+
+    def _demo(self, guide, passage: Passage, score, summary: dict) -> dict:
+        """The simulated pianist's take: what the coach would say, and nothing kept, earned or unlocked."""
+        check = check_run(summary, passage.take_bpm(score), self._thresholds())
+        feedback = coach(summary, section=None, streaks={}, beat_seconds=passage.beat_seconds(score), take_tempo_percent=passage.tempo_percent,
+                         clean_run=check.clean, clean_reasons=check.reasons)
+        profile = self.store.profile(self.today())
+        level = profile["level"]["level"]
+        return {"take_id": None, "demo": True, "feedback": feedback.to_dict(), "steady_offset_ms": None,
+                "progress": {"clean": check.clean, "gate": check.reasons, "events": [], "gated_run": False, "section_id": None},
+                "reward": {"score": 0, "xp": {"total": 0, "parts": []}, "level_before": level, "level_after": level,
+                           "streak": profile["streak"]["current"]}}
+
+    def _steady_offset(self, source: str | None, summary: dict) -> int | None:
+        """The last three takes on the piano were all late (or all early) by about the same, and even: that is the
+        setup's delay more often than the player. Returns it in ms, for the app to offer its calibration."""
+        if source != "midi" or summary.get("hits", 0) < 8:
+            return None
+        recent = self._offsets
+        recent.append((summary["bias_ms"], summary["spread_ms"]))
+        biases = [b for b, _ in recent]
+        if len(recent) < 3 or any(abs(b) < 25 or s > 30 for b, s in recent) or max(biases) - min(biases) > 25:
+            return None
+        return round(sum(biases) / len(biases))
 
     # -- plan and recap ----------------------------------------------------------------------------------
     def plan(self, piece_id: str) -> dict:
