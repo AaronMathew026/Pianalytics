@@ -15,37 +15,37 @@
 .c2 { opacity: 0; animation: c2 10.0s linear infinite; }
 @keyframes mast { 0%, 56% { opacity: 0; transform: translateY(8px); } 62%, 88% { opacity: 1; transform: translateY(0); } 95%, 100% { opacity: 0; } }
 .mast { opacity: 0; animation: mast 10.0s ease-out infinite; }
-@keyframes v0 { 0%, 64% { fill: #171a21; } 66%, 88% { fill: #c9a24b; } 95%, 100% { fill: #171a21; } }
+@keyframes v0 { 0%, 64% { fill: #1b1c1f; } 66%, 88% { fill: #d0a85c; } 95%, 100% { fill: #1b1c1f; } }
 .v0 { animation: v0 10.0s linear infinite; }
-@keyframes v1 { 0%, 71% { fill: #171a21; } 73%, 88% { fill: #c9a24b; } 95%, 100% { fill: #171a21; } }
+@keyframes v1 { 0%, 71% { fill: #1b1c1f; } 73%, 88% { fill: #d0a85c; } 95%, 100% { fill: #1b1c1f; } }
 .v1 { animation: v1 10.0s linear infinite; }
-@keyframes v2 { 0%, 78% { fill: #171a21; } 80%, 88% { fill: #c9a24b; } 95%, 100% { fill: #171a21; } }
+@keyframes v2 { 0%, 78% { fill: #1b1c1f; } 80%, 88% { fill: #d0a85c; } 95%, 100% { fill: #1b1c1f; } }
 .v2 { animation: v2 10.0s linear infinite; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
-<rect x="1" y="1" width="1198" height="298" rx="22" fill="#0f1115" stroke="#2a2f3a" stroke-width="1.5"/>
-<text x="48" y="58" font-family="Georgia, 'Times New Roman', serif" font-size="24" font-weight="500" fill="#f2ede4" text-anchor="start" >The tempo ladder</text>
-<text x="48" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >A clean run of the whole section (95% of notes, steady timing) moves it up a rung.</text>
-<rect x="60" y="190" width="150" height="60" rx="10" fill="#171a21" stroke="#2a2f3a"/>
-<rect class="r0" x="60" y="190" width="150" height="60" rx="10" fill="#c9a24b" fill-opacity="0.45"/>
-<text x="135" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f2ede4" text-anchor="middle" >50%</text>
-<g class="c0"><circle cx="210" cy="190" r="13" fill="#0f1115" stroke="#7fa06f" stroke-width="2"/><path d="M205 190 l4 4 l7 -8" fill="none" stroke="#7fa06f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
-<rect x="250" y="150" width="150" height="100" rx="10" fill="#171a21" stroke="#2a2f3a"/>
-<rect class="r1" x="250" y="150" width="150" height="100" rx="10" fill="#c9a24b" fill-opacity="0.7"/>
-<text x="325" y="180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f2ede4" text-anchor="middle" >70%</text>
-<g class="c1"><circle cx="400" cy="150" r="13" fill="#0f1115" stroke="#7fa06f" stroke-width="2"/><path d="M395 150 l4 4 l7 -8" fill="none" stroke="#7fa06f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
-<rect x="440" y="110" width="150" height="140" rx="10" fill="#171a21" stroke="#2a2f3a"/>
-<rect class="r2" x="440" y="110" width="150" height="140" rx="10" fill="#c9a24b" fill-opacity="0.95"/>
-<text x="515" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f2ede4" text-anchor="middle" >100%</text>
-<g class="c2"><circle cx="590" cy="110" r="13" fill="#0f1115" stroke="#7fa06f" stroke-width="2"/><path d="M585 110 l4 4 l7 -8" fill="none" stroke="#7fa06f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g class="mast"><rect x="690" y="122" width="200" height="40" rx="20" fill="#7fa06f" fill-opacity="0.2" stroke="#7fa06f"/><text x="790" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f2ede4" text-anchor="middle" >Mastered</text></g>
-<text x="690" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >Two clean days at 100%:</text>
-<line x1="690" y1="214" x2="1130" y2="214" stroke="#2a2f3a" stroke-width="2"/>
-<text x="690" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >then it comes back for review:</text>
-<circle class="v0" cx="730" cy="214" r="10" fill="#171a21" stroke="#c9a24b" stroke-width="2"/>
-<text x="730" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#f2ede4" text-anchor="middle" >+1 day</text>
-<circle class="v1" cx="880" cy="214" r="10" fill="#171a21" stroke="#c9a24b" stroke-width="2"/>
-<text x="880" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#f2ede4" text-anchor="middle" >+3 days</text>
-<circle class="v2" cx="1030" cy="214" r="10" fill="#171a21" stroke="#c9a24b" stroke-width="2"/>
-<text x="1030" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#f2ede4" text-anchor="middle" >+7 days</text>
+<rect x="1" y="1" width="1198" height="298" rx="22" fill="#141517" stroke="#2e3035" stroke-width="1.5"/>
+<text x="48" y="58" font-family="Georgia, 'Times New Roman', serif" font-size="24" font-weight="500" fill="#f1eee8" text-anchor="start" >The tempo ladder</text>
+<text x="48" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >A clean run of the whole section (95% of notes, steady timing) moves it up a rung.</text>
+<rect x="60" y="190" width="150" height="60" rx="10" fill="#1b1c1f" stroke="#2e3035"/>
+<rect class="r0" x="60" y="190" width="150" height="60" rx="10" fill="#d0a85c" fill-opacity="0.45"/>
+<text x="135" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f1eee8" text-anchor="middle" >50%</text>
+<g class="c0"><circle cx="210" cy="190" r="13" fill="#141517" stroke="#8db57d" stroke-width="2"/><path d="M205 190 l4 4 l7 -8" fill="none" stroke="#8db57d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="250" y="150" width="150" height="100" rx="10" fill="#1b1c1f" stroke="#2e3035"/>
+<rect class="r1" x="250" y="150" width="150" height="100" rx="10" fill="#d0a85c" fill-opacity="0.7"/>
+<text x="325" y="180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#141517" text-anchor="middle" >70%</text>
+<g class="c1"><circle cx="400" cy="150" r="13" fill="#141517" stroke="#8db57d" stroke-width="2"/><path d="M395 150 l4 4 l7 -8" fill="none" stroke="#8db57d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="440" y="110" width="150" height="140" rx="10" fill="#1b1c1f" stroke="#2e3035"/>
+<rect class="r2" x="440" y="110" width="150" height="140" rx="10" fill="#d0a85c" fill-opacity="0.95"/>
+<text x="515" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#141517" text-anchor="middle" >100%</text>
+<g class="c2"><circle cx="590" cy="110" r="13" fill="#141517" stroke="#8db57d" stroke-width="2"/><path d="M585 110 l4 4 l7 -8" fill="none" stroke="#8db57d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g class="mast"><rect x="690" y="122" width="200" height="40" rx="20" fill="#8db57d" fill-opacity="0.2" stroke="#8db57d"/><text x="790" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f1eee8" text-anchor="middle" >Mastered</text></g>
+<text x="690" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >Two clean days at 100%:</text>
+<line x1="690" y1="214" x2="1130" y2="214" stroke="#2e3035" stroke-width="2"/>
+<text x="690" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >then it comes back for review:</text>
+<circle class="v0" cx="730" cy="214" r="10" fill="#1b1c1f" stroke="#d0a85c" stroke-width="2"/>
+<text x="730" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#f1eee8" text-anchor="middle" >+1 day</text>
+<circle class="v1" cx="880" cy="214" r="10" fill="#1b1c1f" stroke="#d0a85c" stroke-width="2"/>
+<text x="880" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#f1eee8" text-anchor="middle" >+3 days</text>
+<circle class="v2" cx="1030" cy="214" r="10" fill="#1b1c1f" stroke="#d0a85c" stroke-width="2"/>
+<text x="1030" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#f1eee8" text-anchor="middle" >+7 days</text>
 </svg>

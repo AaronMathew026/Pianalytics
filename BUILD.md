@@ -44,26 +44,28 @@ cd server && ../.venv/bin/python -m uvicorn --factory pianalytics.server:create_
    computer with a USB-A/C to USB-B cable. Older pianos with only 5-pin DIN sockets need a USB MIDI
    interface: plug the interface's **IN** plug into the piano's **MIDI OUT** socket. Class-compliant
    devices need no driver on Windows, macOS or Linux; some older ones ship their own.
-2. **Switch the piano on** before choosing the input. The port list is read when **USB MIDI piano** is
-   chosen; if the piano was off, pick another input and then the piano input again to refresh it.
-3. In Pianalytics: **Practise**, then **Input: USB MIDI piano**. The port list comes from
-   `GET /api/midi/ports` (open it in the browser to see what the server sees). Pick the port and
-   **Start take**. With no port chosen, the first input port is used.
-4. **Sound.** The piano makes its own sound; tick **Mute** so the browser does not double it.
+2. **Switch the piano on.** The app waits for it, and connects again when it is unplugged or switched off and on.
+3. In Pianalytics: open a lesson and choose **USB MIDI piano** at the top right, or set it for good in
+   **Settings > Piano and MIDI**, where you can also pick the port and press a key to check it. The port list
+   comes from `GET /api/midi/ports`. With no port chosen, the first input port is used.
+4. **Sound.** The piano makes its own sound. The app can also play what you play: **Settings > Sound**.
 
 If the list says "No MIDI inputs found": check the cable and that the piano is on, close any other
 program that might hold the port (on Windows a MIDI input can usually be open in only one program at a
 time: DAWs, other piano apps), and on Linux check that `aconnect -l` (from `alsa-utils`) lists the piano. WSL cannot see USB
 MIDI devices without extra USB passthrough; run the server natively on Windows instead.
 
-Only note-on and note-off messages are used. Sustain pedal, velocity dynamics and other controllers
-are ignored for scoring.
+Notes and the sustain pedal are used; other controllers are ignored. `pianalytics/inputs.py` cleans the notes up
+before they are judged: a key that bounces (the same key again within 30 ms) and touches softer than
+the chosen floor are left out, a note that never ends is ended, and running status and note-on with velocity 0
+are read as they should be. The limits are in **Settings > Piano and MIDI**. The pedal is shown and heard, and
+kept with the take, but not judged. **Measure the delay** there times your setup, and scoring allows for it.
 
 ## Tests
 
 ```sh
-cd server && ../.venv/bin/python -m pytest     # Python: 188 tests
-cd web && npm test                             # TypeScript (vitest): 37 tests
+cd server && ../.venv/bin/python -m pytest     # Python: 278 tests
+cd web && npm test                             # TypeScript (vitest): 57 tests
 cd web && npm run typecheck                    # tsc, strict
 ```
 
@@ -71,13 +73,14 @@ Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 188 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | 188 passed on both |
-| vitest, 37 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
+| pytest, 278 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | all passed on both, except one that is only for Windows and is skipped here |
+| vitest, 57 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
 fake runner. The test suite never calls the real CLI and costs nothing.
 
-Evidence scripts (need `pip install playwright` and a Chromium-based browser; each starts its own server
+Older evidence scripts, kept for their measurements: they drive the screens of the first version and do not run
+against the 3.0 interface as they are (need `pip install playwright` and a Chromium-based browser; each starts its own server
 on a temporary data folder):
 
 ```sh
@@ -121,6 +124,19 @@ note source ─► playws.py ─► live.py ─► aligner.py ─► judgement �
   you are in it are kept per piece (`lessons` table; `GET /api/pieces/{id}/lesson`,
   `PUT .../lesson/sections/{section}/mode`, `POST .../lesson/progress`). States saved before modes were per
   section are migrated on load: sections already started keep the mode they were being learnt in.
+
+- **Fingering** (`fingering.py`). The quick guide's fingering is the cheapest path through what is comfortable
+  for each pair of fingers (after Parncutt and others, 1997). It reproduces the printed fingering of the common
+  scales and chords in `tests/test_fingering.py`, and where it is unsure it says nothing. When these rules change
+  (`analysis.RULES`), quick guides made by older rules are made again; the sections and the progress stay.
+- **Exercises** (`web/src/skills`). Made up and judged in the browser; the server keeps the result (`activity`
+  table, `gamify.py`). Reading in time is judged by the browser's clock, less the measured delay.
+- **What counts.** The simulated pianist's takes, and takes with only a few stray notes, are shown but never kept
+  or rewarded (`gamify.enough`). A take stopped before the end is kept, but is never a clean run.
+- **Accounts** (`cloud.py`). Optional. The app talks to a Pianalytics Server over HTTPS: records that only ever
+  grow (takes, reviews, exercises) are joined, documents (titles, settings, lessons) go by the latest change, and
+  mastery is merged section by section. The password is never stored; the token is kept in the app's database. The
+  server is a separate program that answers only on a tailnet, and is not part of this repository.
 
 The thresholds are starting values from the design note, meant to be tuned on the real piano:
 `pianalytics/mastery.py` (`Thresholds`: 95% notes, tempo within 8%, timing within 8% of a beat, 2 clean
@@ -181,7 +197,7 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 
 ## The installable apps
 
-A version tag (`git tag v2.3.1 && git push origin v2.3.1`, matching `version` in `server/pyproject.toml`) runs
+A version tag (`git tag v3.0.0 && git push origin v3.0.0`, matching `version` in `server/pyproject.toml`) runs
 `.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
 `SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
 
@@ -203,14 +219,14 @@ closed, or at once from the banner's **Restart to update**, which adds `/relaunc
 app again (`[Run]` in `pianalytics.iss`). Settings > Updates switches this off (`updates.auto`) and has
 **Check now**. The portable zip (no `unins000.exe` beside the exe) and runs from source never install anything;
 they only show that a new version is out, with a link. Copies of 2.2.0 and earlier have no updater, and 2.3.0
-stopped before its first check (the Edge relaunch fixed in 2.3.1): install 2.3.1 by hand once.
+stopped before its first check (the Edge relaunch fixed in 2.3.1): install the newest release by hand once.
 
 ```sh
 cd web && npm ci && npm run build && cd ..
 pip install "./server[midi]" "pyinstaller==6.*"
 python packaging/version.py --win-resource      # Windows only: the exe's version resource
 pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
-iscc /DAppVersion=2.3.1 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-2.3.1-windows-x64-setup.exe
+iscc /DAppVersion=3.0.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-3.0.0-windows-x64-setup.exe
 ```
 
 **Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
@@ -222,13 +238,13 @@ directly (`pianalytics/embedded.py`); nothing listens on a port. Pyodide has
 no threads, so sync endpoints run inline and the simulated pianist plays from an asyncio task. The database
 is in `/data`, kept in IndexedDB and saved after every change. USB MIDI comes from Android's MIDI service:
 `MidiBridge.kt` lists and opens devices for the page (`window.PianalyticsAndroid`) and passes every note on
-and off through `MidiParser.kt`. Claude Code is off on Android.
+and off, and the sustain pedal, through `MidiParser.kt`. Claude Code is off on Android.
 
 ```sh
 cd web && npm ci && npm run build && cd ..
 python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
 python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
-cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=2.3.1   # JDK 17, Android SDK 34
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=3.0.0   # JDK 17, Android SDK 34
 ```
 
 Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -243,7 +259,7 @@ the tag, with the keystore kept outside the repository, and added to the release
 ```sh
 export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
 export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-cd packaging/android && ./gradlew assembleRelease -PappVersion=2.3.1
+cd packaging/android && ./gradlew assembleRelease -PappVersion=3.0.0
 ```
 
 **Updates (Android).** `Updater.kt` checks the latest GitHub release when the app opens (at most every 6 hours).
@@ -272,8 +288,10 @@ To let the workflow sign and publish the APK itself, add those four secrets to t
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
 | Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners in pytest, and was run twice against the real CLI on 2026-12-19 with `claude-haiku-5-5` for both steps on an 8-bar generated study: both runs produced a valid plan and a guide that kept to it at the first attempt, and the second run was watched in the browser (the AI plan tab's live sections, progress, log and plan; the Library card's progress). Longer pieces, other models and the retry path have not been run for real. |
-| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.1 updating itself to a later release) has not happened yet, since no later release exists. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |
+| Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.1 updating itself to a later release) has not happened yet, since 3.0 is the first release after it. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |
 | Linux run script | `run.sh --demo` on a fresh tree in WSL Ubuntu 26.04 with uv: installed, imported, served the UI and API. ALSA was missing there, so the port list reported the error instead of ports. macOS: not tried. |
 | Browsers other than Edge and headless Chromium | Not tried. |
 | Windows app (PyInstaller build, installer) | The same spec was built with PyInstaller on Linux and the frozen app passed `--smoke` and the full browser drive (lessons, play bars, a paused take). The Windows build, the installer, a silent install, the installed app's smoke test and the uninstall run on the GitHub Windows runner in the release workflow. **Not run on a person's Windows PC**, and the app-mode window (Edge `--app`) was not seen on screen. |
+| Accounts and sync | Two devices against a fake server in pytest, and the app against a real Pianalytics Server on one machine. **Not yet used from a second real device.** |
+| The 3.0 interface | Driven in headless Chromium at phone, tablet and desktop sizes, dark and light by scripts, and reviewed on screenshots. Not tried in Firefox or Safari, nor with a real screen reader. |
 | Android app | The page (`assets/www`) was tested in headless Chromium, at desktop and phone size with touch: Python starts in about 3.5 s, uploads, lessons, two-finger chords on the on-screen keys, a simulated take, a paused take, the data surviving a reload, and USB MIDI through a stand-in for the Android shell (`test_bundle.py`). The APK was built and inspected (package, version, no permissions, assets, signature), and the MIDI byte parser has JVM unit tests. **The APK has not been run on a phone, tablet or emulator** (no emulator could run on the build machine), so the WebView shell, the file picker, IndexedDB in the WebView and Android MIDI with a real piano are unverified. |

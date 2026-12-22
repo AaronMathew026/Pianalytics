@@ -1,26 +1,40 @@
-Pianalytics {VERSION}: a piece-based piano tutor. Upload a MIDI file, learn it a section at a time with
-falling notes, and get scored takes from your USB MIDI piano.
+Pianalytics {VERSION}: a piano teacher for the computer or phone next to your digital piano. Pick a starter piece or
+bring a MIDI file, learn it a section at a time, and get scored takes from your USB MIDI piano.
 
-## Fixed in {VERSION}
+## New in 3.0
 
-- **The Windows app could open on "127.0.0.1 refused to connect".** When Windows gave the app a compatibility
-  setting, Edge restarted itself as it opened the window; the app took that for the window closing and
-  stopped. It now starts Edge without that setting and stays running for as long as its window is open.
-  Pianalytics 2.3.0 could not update itself past this, so install this version by hand once; later versions
-  arrive automatically.
+**A new interface.** Every screen is redrawn: one calm look, clear next steps, smooth motion, and a layout that
+works from a small phone to a wide screen, by mouse, touch or keyboard.
 
-## New in 2.3
+- **Today** shows the section to practise next, your daily goal, the week, and a session of reviews and new bars
+  that you can start with one button.
+- **Library** with search, favourites and tags, and **twelve starter pieces**, from Hot Cross Buns to Für Elise.
+- **Lessons** teach each hand on its own first. In time, you can follow **falling notes or sheet music**, and the
+  notes take the colour of how you played them.
+- **The player** has sheet music, a metronome, transposition, and a loop that gets 5% faster each time.
+- **Progress** has a practice calendar, accuracy over time, your hardest bars, and achievements.
 
-- **Watch Claude build your course.** A course page now has two tabs: **Quick guide** (or **Full AI course**
-  once it has arrived) and **AI plan**. The AI plan tab shows both steps live while Claude Code works: a
-  progress bar, each section as Claude writes it, how long each step took and what it cost, and a log of what
-  happened. When step 1 is done the plan itself appears: the teaching approach, and for every section why it
-  starts and ends where it does, what it works on, the drills and the mini-sections. Library cards show a
-  progress bar too.
-- **Automatic updates.** The Windows app downloads new versions in the background and installs them when you
-  close it, or straight away with **Restart to update** (switch this off in Settings > Updates). The Android
-  app downloads a new version when it opens and asks you to install it. From this version on, you will not
-  need to download Pianalytics by hand again.
+**Exercises.** Free play that names your chords and records your ideas; sight reading at your own pace or in time;
+ear training; and scales, arpeggios and chords in every key, with fingering.
+
+**Better note detection.** Key bounce and ghost touches are left out, notes that hang are ended, the sustain pedal
+is read, the piano connects again by itself, and a short test measures your setup's delay so scoring allows for it.
+On a piano, the keys of a chord must now go down together.
+
+**Make it yours.** Theme, background, accent, text size, motion, the colours and shape of the notes, what Today shows,
+how strict the scoring is, and a profile with a picture and banner.
+
+**Accounts on your own server (optional).** Pieces, courses, progress, settings and your profile on every device, plus
+shared pieces and a practice table. It works with a Pianalytics Server on your own Tailscale network. There is no
+public service, and that server program is not published yet. Without an account everything stays on your device.
+
+## Changed
+
+- **Fingering in quick guides was sometimes wrong.** It is worked out anew and checked against the printed fingering
+  of common scales and chords; where the app is unsure it now says nothing. Pieces you already have are updated the
+  next time you open them, and your progress stays.
+- Takes by the simulated pianist, and takes with only a few stray notes, are shown but no longer kept or rewarded.
+- A take you stop before the end no longer counts as a clean run.
 
 ## Install
 
@@ -28,15 +42,15 @@ falling notes, and get scored takes from your USB MIDI piano.
 your user only (no administrator rights) and adds Pianalytics to the Start menu. Windows SmartScreen may say
 "Windows protected your PC", because the installer is not code-signed: choose **More info**, then **Run
 anyway**. Your pieces and progress are kept in `%LOCALAPPDATA%\Pianalytics`. The app opens in its own
-window using Microsoft Edge, which every Windows 10 and 11 PC has.
+window using Microsoft Edge, which every Windows 10 and 11 PC has. Pianalytics 2.3.1 updates itself; install over
+older versions by hand.
 `Pianalytics-{VERSION}-windows-x64-portable.zip` is the same app without an installer: unzip it and run
 `Pianalytics.exe`.
 
 **Android 8 and later:** download `Pianalytics-{VERSION}-android.apk` on the phone or tablet and open it.
 Android asks you to allow installs from your browser or file manager ("Install unknown apps") the first
-time. The app works offline; it uses the network only to check for updates, and asks before installing
-one. A USB MIDI piano connects with a USB OTG cable or
-adapter.
+time. The app works offline; it uses the network only to check for updates and, if you sign in, to reach your own
+server. A USB MIDI piano connects with a USB OTG cable or adapter.
 
 `SHA256SUMS.txt` lists the checksum of every file.
 
@@ -44,18 +58,17 @@ adapter.
 
 | | Windows | Android |
 | --- | --- | --- |
-| Courses, lessons (note by note, in time), the play bar, the player, recap | yes | yes |
+| Lessons, sheet music, the player, exercises, progress, accounts | yes | yes |
 | USB MIDI piano | yes | yes (Android's MIDI service) |
 | Full AI course (Claude Code plans and writes the course) | yes, with Claude Code installed and signed in | no: courses use the quick guide |
 
 ## Known limits of this release
 
-- The Android app was built and its page was tested in Chromium, but it has not yet been run on a phone,
-  tablet or emulator, and USB MIDI on Android has not been tried with a real piano. Its updater is built and
-  unit-tested but has not been run on a device either.
-- Copies of Pianalytics 2.3.0 and earlier cannot update to this version themselves: install it by hand once.
+- **It has not been tried with a real piano yet.** Note detection is tested with simulated MIDI messages.
+- The Android app's page was tested in Chromium, but the app has not been run on a phone, tablet or emulator.
 - The Windows installer was built and smoke-tested (install, start, update in place, uninstall) on a GitHub
-  Windows runner, not on a person's PC. The updater's download and checksum check were tried against the real
-  GitHub release.
+  Windows runner, not on a person's PC.
+- Sheet music is worked out from the MIDI file. It is not the printed score, and pieces played freely, without a
+  steady beat, are shown as falling notes only.
 - The installer and the APK are not signed by a recognised publisher, so Windows and Android warn before
   installing.

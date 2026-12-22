@@ -36,7 +36,7 @@ and says why they are hard. Then it teaches the piece one section at a time:
 
 ## How it works
 
-<p align="center"><img src="docs/readme/how-it-works.svg" width="100%" alt="Upload a MIDI file, get a course, learn each section, master it"></p>
+<p align="center"><img src="docs/readme/how-it-works.svg" width="100%" alt="Pick a piece, get a course, learn each section, master it"></p>
 
 <table>
   <tr>
@@ -92,8 +92,8 @@ time you open the section, and you can change it at any time from the lesson or 
 <p align="center"><img src="docs/readme/modes.svg" width="100%" alt="The four teaching modes"></p>
 
 - **Note by note:** the next keys light up and nothing moves until you play them. A wrong key turns red. You
-  can learn the right hand, then the left, then both.
-- **In time:** a scored take with a count-in. Each note is judged as one of:
+  learn the right hand, then the left, then both. On a piano, the keys of a chord must go down together.
+- **In time:** a scored take with a count-in, following falling notes or sheet music. Each note is judged as one of:
   - good (within 60 ms)
   - early or late (60 to 120 ms)
   - wrong or missed
@@ -132,8 +132,9 @@ During a take, the play bar pauses and resumes it:
 | Key | Action | | Key | Action |
 |---|---|---|---|---|
 | `Space` | listen, play or pause | | `Home` | restart |
-| `←` `→` | skip 5 seconds | | `B` | back a step |
+| `←` `→` | skip 5 seconds | | `Backspace` | back a step in a lesson |
 | `Enter` | continue | | `Esc` | save and exit |
+| `↑` | hear the note you are looking for | | `L`, `+`, `-` | loop and tempo, in the player |
 
 ### The player
 
@@ -154,8 +155,8 @@ key. It is hidden, with the reason, when a file was played too freely to be writ
 | | |
 |---|---|
 | **Free play** | Names the chords you play, and records what you play into your library. |
-| **Sight reading** | Fresh lines in five levels, from five notes in one hand to both hands. |
-| **Ear training** | Intervals, chords, and short phrases to play back. |
+| **Sight reading** | New music every time, in five levels. *Finding the notes* goes at your own pace. *Reading in time* counts you in and does not wait. |
+| **Ear training** | Intervals, chords, and short tunes to play back. Hear every choice first, and compare them after each answer. |
 | **Scales and chords** | Scales, arpeggios and chords in every key, with fingering, one hand or both. |
 
 ## Progress and settings
@@ -228,6 +229,8 @@ It runs with no tools and no saved session, and its JSON output is checked again
 
 - twice for a **Full AI course** (Plan, then Generate). You start this on upload, or with **Build the
   Full AI course** on a course page.
+- when you press **Sum it up** on the Progress page, but only if Settings turns the recap role on. It rewords
+  the week's summary, which is made without Claude otherwise.
 - on every upload where no choice is made (for example, through the API), but only if Settings turns the
   generator role on. The Plan step uses a model only if the planner role is on too.
 

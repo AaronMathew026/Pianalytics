@@ -10,9 +10,9 @@ from __future__ import annotations
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent
-DUSK, PANEL, DEEP, LINE = "#0f1115", "#171a21", "#0b0d10", "#2a2f3a"
-CREAM, MUTED, FAINT = "#f2ede4", "rgba(242,237,228,0.62)", "rgba(242,237,228,0.38)"
-GOLD, TEAL, SAGE, CORAL = "#c9a24b", "#4e8a8c", "#7fa06f", "#e2574c"
+DUSK, PANEL, DEEP, LINE = "#141517", "#1b1c1f", "#101113", "#2e3035"
+CREAM, MUTED, FAINT = "#f1eee8", "rgba(241,238,232,0.68)", "rgba(241,238,232,0.56)"
+GOLD, BLUE, SAGE, CORAL = "#d0a85c", "#6f9fd8", "#8db57d", "#e2574c"  # accent and right hand, left hand, right, wrong
 SERIF = "Georgia, 'Times New Roman', serif"
 SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
 CALM = "@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }"
@@ -77,7 +77,7 @@ def hero() -> str:
     right = [(64, 0, 1), (67, 1, 1), (69, 2, .5), (67, 2.5, .5), (65, 3, 1), (64, 4, 2), (62, 6, 1), (60, 7, 1),
              (64, 8, 1), (67, 9, 1), (71, 10, 1), (69, 11, 1), (67, 12, 2), (64, 14, 1.5)]
     left = [(48, 0, 2), (55, 2, 2), (53, 4, 2), (55, 6, 2), (48, 8, 2), (52, 10, 2), (53, 12, 2), (55, 14, 2)]
-    notes = [(p, s, ln, GOLD) for p, s, ln in right] + [(p, s, ln, TEAL) for p, s, ln in left]
+    notes = [(p, s, ln, GOLD) for p, s, ln in right] + [(p, s, ln, BLUE) for p, s, ln in left]
 
     style = [f".strip {{ animation: fall {period}s linear infinite; }}",
              f"@keyframes fall {{ from {{ transform: translateY(0); }} to {{ transform: translateY({strip}px); }} }}"]
@@ -88,13 +88,13 @@ def hero() -> str:
         top = bottom - ln * beat_px + 3
         for off in (0, -strip):
             rects.append(f'<rect x="{x + 3:.1f}" y="{top + off:.1f}" width="{w - 6:.1f}" height="{bottom - top - 3:.1f}" rx="5" fill="{col}"/>')
-    # which key is down when: lights and glows
+    # which key is down when
     by_key: dict[int, list[tuple[float, float]]] = {}
     hand: dict[int, str] = {}
     for p, s, ln, col in notes:
         by_key.setdefault(p, []).append((s / loop_beats * 100, (s + ln) / loop_beats * 100))
         hand[p] = col
-    lights_w, lights_b, glows = [], [], []
+    lights_w, lights_b = [], []
     for p, wins in by_key.items():
         name = f"k{p}"
         style.append(keyframes(name, windows_to_frames(wins), "opacity"))
@@ -104,7 +104,6 @@ def hero() -> str:
             lights_b.append(f'<rect class="{name}" x="{x:.1f}" y="{line_y + 4}" width="{w:.1f}" height="50" rx="3" fill="{hand[p]}"/>')
         else:
             lights_w.append(f'<rect class="{name}" x="{x + 1:.1f}" y="{line_y + 4}" width="{w - 2:.1f}" height="82" rx="4" fill="{hand[p]}" fill-opacity="0.85"/>')
-        glows.append(f'<ellipse class="{name}" cx="{x + w / 2:.1f}" cy="{line_y}" rx="{w * 0.9:.1f}" ry="9" fill="{hand[p]}" fill-opacity="0.45"/>')
     # "good" marks over a few right-hand notes
     marks = []
     for i, (p, s, ln) in enumerate([(64, 0, 1), (69, 2, .5), (64, 8, 1), (71, 10, 1), (67, 12, 2)]):
@@ -129,28 +128,25 @@ def hero() -> str:
                    for y in range(int(line_y - beat_px * 4), sy, -int(beat_px * 4)))
     pills = []
     px = 64
-    for label in ("Windows", "Android", "USB MIDI piano", "Claude Code courses"):
+    for label in ("Windows", "Android", "USB MIDI piano", "Free, on your own device"):
         w = 18 + len(label) * 8.1
         pills.append(f'<rect x="{px}" y="344" width="{w:.0f}" height="32" rx="16" fill="{PANEL}" stroke="{LINE}"/>'
                      + text(px + w / 2, 365, label, 14, MUTED, SANS, 500, "middle"))
         px += w + 10
     body = f"""{panel(W, H)}
 <defs>
-  <radialGradient id="glow" cx="0.78" cy="0.55" r="0.55"><stop offset="0" stop-color="{GOLD}" stop-opacity="0.13"/><stop offset="1" stop-color="{GOLD}" stop-opacity="0"/></radialGradient>
   <clipPath id="stage"><rect x="{sx}" y="{sy}" width="{sw}" height="{line_y - sy}" rx="16"/></clipPath>
   <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{DEEP}" stop-opacity="1"/><stop offset="0.25" stop-color="{DEEP}" stop-opacity="0"/></linearGradient>
 </defs>
-<rect x="1" y="1" width="{W - 2}" height="{H - 2}" rx="22" fill="url(#glow)"/>
 <rect x="64" y="128" width="34" height="5" rx="2.5" fill="{GOLD}"/>
 {text(110, 152, "Pianalytics", 66, CREAM, SERIF, 500)}
 {text(64, 214, "Learn any piece, one section at a time.", 27, CREAM, SANS, 500)}
-{text(64, 256, "Upload a MIDI file and get a course: the hard bars found and explained.", 17, MUTED)}
-{text(64, 282, "Practise with falling notes, live scoring from your piano, and a coach.", 17, MUTED)}
+{text(64, 256, "Starter pieces or your own MIDI files, with the hard bars explained.", 17, MUTED)}
+{text(64, 282, "Practise with falling notes or sheet music, live scoring and a coach.", 17, MUTED)}
 {''.join(pills)}
 <rect x="{sx}" y="{sy}" width="{sw}" height="{sh}" rx="16" fill="{DEEP}" stroke="{LINE}" stroke-width="1.5"/>
 <g clip-path="url(#stage)">{bars}<g class="strip">{''.join(rects)}</g>
 <rect x="{sx}" y="{sy}" width="{sw}" height="{line_y - sy}" fill="url(#fade)"/></g>
-{''.join(glows)}
 {''.join(keyboard)}{''.join(lights_w)}{''.join(blacks)}{''.join(lights_b)}
 <rect x="{sx}" y="{line_y - 2}" width="{sw}" height="4" fill="{GOLD}"/>
 {''.join(marks)}"""
@@ -179,8 +175,8 @@ def flow() -> str:
         f'<rect x="-20" y="4" width="10" height="12" rx="2" fill="{GOLD}" fill-opacity="0.55"/><rect x="-6" y="-4" width="10" height="20" rx="2" fill="{GOLD}" fill-opacity="0.8"/>'
         f'<rect x="8" y="-14" width="10" height="30" rx="2" fill="{GOLD}"/><path d="M-16 -16 l5 5 l9 -10" fill="none" stroke="{SAGE}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
     ]
-    titles = ["Upload a MIDI file", "Get a course", "Learn each section", "Master it"]
-    subs = [("Any .mid: a whole piece or a part.", ""),
+    titles = ["Pick a piece", "Get a course", "Learn each section", "Master it"]
+    subs = [("One of twelve that come with it,", "or your own MIDI file."),
             ("Sections, the hard bars and why,", "fingering and drills."),
             ("Note by note, then in time,", "with live scoring and a coach."),
             ("Climb 50%, 70%, 100%; reviews", "after 1, 3 and 7 days keep it.")]
@@ -206,7 +202,7 @@ def flow() -> str:
     body = f"""{panel(W, H)}{links}
 <circle class="dot" cx="{xs[0]}" cy="{cy}" r="6" fill="{GOLD}"/>
 {''.join(nodes)}"""
-    return svg(W, H, body, "\n".join(style), "How it works: upload a MIDI file, get a course, learn each section, master it")
+    return svg(W, H, body, "\n".join(style), "How it works: pick a piece, get a course, learn each section, master it")
 
 
 # -- the four teaching modes ----------------------------------------------------------------------------------
@@ -219,7 +215,7 @@ def modes() -> str:
         ("Whole section", "straight to the tempo ladder", [("all", W_)]),
         ("Notes only", "note by note, no timing", [("1–2", N), ("3–4", N), ("5–6", N), ("", MORE), ("all", S)]),
     ]
-    colour = {N: TEAL, T: GOLD, W_: SAGE, S: TEAL, MORE: LINE}
+    colour = {N: BLUE, T: GOLD, W_: SAGE, S: BLUE, MORE: LINE}
     word = {N: "notes", T: "in time", W_: "whole section", S: "whole · notes", MORE: "…"}
     style, body = [], [panel(W, H)]
     body.append(text(48, 58, "Four ways to learn a section", 24, CREAM, SERIF, 500))
@@ -229,7 +225,7 @@ def modes() -> str:
         y = 124 + r * 62
         body.append(text(48, y + 22, name, 17, CREAM, SANS, 600))
         body.append(text(48, y + 42, desc, 13, FAINT))
-        x = 300
+        x = 330
         n = len(chips)
         for c, (bars, kind) in enumerate(chips):
             label = word[kind] if bars in ("all", "") else f"bars {bars} · {word[kind]}"
@@ -245,7 +241,7 @@ def modes() -> str:
             x += w + 8
             if x > W - 60:
                 break
-    legend = [(TEAL, "notes: note by note, the music waits for the right keys"), (GOLD, "in time: a scored take with a count-in"),
+    legend = [(BLUE, "notes: note by note, the music waits for the right keys"), (GOLD, "in time: a scored take with a count-in"),
               (SAGE, "whole section: on the tempo ladder")]
     lx = 48
     for col, label in legend:
@@ -272,7 +268,7 @@ def ladder() -> str:
         style.append(f".c{i} {{ opacity: 0; animation: c{i} {T}s linear infinite; }}")
         body.append(f'<rect x="{x}" y="{base - h}" width="150" height="{h}" rx="10" fill="{PANEL}" stroke="{LINE}"/>')
         body.append(f'<rect class="{name}" x="{x}" y="{base - h}" width="150" height="{h}" rx="10" fill="{GOLD}" fill-opacity="{0.45 + i * 0.25}"/>')
-        body.append(text(x + 75, base - h + 30, f"{pct}%", 22, CREAM, SANS, 700, "middle"))
+        body.append(text(x + 75, base - h + 30, f"{pct}%", 22, CREAM if i == 0 else "#141517", SANS, 700, "middle"))
         cx, cy = x + 150, base - h
         body.append(f'<g class="c{i}"><circle cx="{cx}" cy="{cy}" r="13" fill="{DUSK}" stroke="{SAGE}" stroke-width="2"/>'
                     f'<path d="M{cx - 5} {cy} l4 4 l7 -8" fill="none" stroke="{SAGE}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>')
@@ -309,11 +305,11 @@ def architecture() -> str:
             out += text(x + 22, y + 62 + i * 24, ln, 14, MUTED)
         return out
 
-    body.append(box(40, 150, 250, 150, "Your piano", ["USB MIDI, note on and off", "or the on-screen keys,", "or a simulated pianist"]))
+    body.append(box(40, 150, 250, 150, "Your piano", ["USB MIDI: notes and pedal,", "or the on-screen keys,", "or a simulated pianist"]))
     body.append(box(380, 120, 440, 200, "Pianalytics server · Python", ["Course builder: sections, hard bars, drills", "Live scoring: good, early, late, wrong, miss",
                                                                      "Coach, tempo ladder, spaced reviews", "Your pieces, takes and progress (SQLite)",
                                                                      "FastAPI · WebSocket /ws/play"], GOLD))
-    body.append(box(910, 150, 250, 150, "The app", ["Falling notes and keyboard", "Lessons, play bar, player", "Course page and recap"]))
+    body.append(box(910, 150, 250, 150, "The app", ["Falling notes, sheet music", "Lessons, player, exercises", "Progress and settings"]))
     body.append(f'<rect x="380" y="18" width="440" height="74" rx="16" fill="{PANEL}" stroke="{LINE}" stroke-width="1.5" stroke-dasharray="6 6"/>')
     body.append(text(600, 48, "Claude Code (optional, on a computer)", 16, CREAM, SANS, 600, "middle"))
     body.append(text(600, 72, "Full AI course: Plan, then Generate", 14, MUTED, SANS, 400, "middle"))
@@ -325,7 +321,7 @@ def architecture() -> str:
         style.append(f".in{i} {{ --d: 80px; animation: go 2.4s linear infinite; animation-delay: {i * 0.8}s; opacity: 0; }}")
         style.append(f".out{i} {{ --d: 80px; animation: go 2.4s linear infinite; animation-delay: {0.4 + i * 0.8}s; opacity: 0; }}")
         body.append(f'<rect class="in{i}" x="294" y="219" width="8" height="12" rx="2" fill="{GOLD}"/>')
-        body.append(f'<circle class="out{i}" cx="828" cy="225" r="5" fill="{SAGE if i != 1 else TEAL}"/>')
+        body.append(f'<circle class="out{i}" cx="828" cy="225" r="5" fill="{SAGE if i != 1 else BLUE}"/>')
     body.append(text(335, 248, "notes", 12, FAINT, SANS, 400, "middle"))
     body.append(text(865, 248, "verdicts", 12, FAINT, SANS, 400, "middle"))
     # where it runs
@@ -341,12 +337,8 @@ def button(label: str, sub: str, glyph: str, primary: bool) -> str:
     W, H = 300, 64
     fill, fg, subc = (GOLD, "#16140f", "rgba(22,20,15,0.7)") if primary else (PANEL, CREAM, FAINT)
     stroke = GOLD
-    style = ("@keyframes sweep { 0%, 70% { transform: translateX(-120px); } 100% { transform: translateX(420px); } }"
-             ".shine { animation: sweep 5s ease-in-out infinite; }")
-    body = f"""<defs><clipPath id="b"><rect x="1" y="1" width="{W - 2}" height="{H - 2}" rx="32"/></clipPath>
-<linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="{0.28 if primary else 0.08}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-<rect x="1" y="1" width="{W - 2}" height="{H - 2}" rx="32" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>
-<g clip-path="url(#b)"><rect class="shine" x="0" y="0" width="90" height="{H}" fill="url(#s)" transform="skewX(-20)"/></g>
+    style = ""
+    body = f"""<rect x="1" y="1" width="{W - 2}" height="{H - 2}" rx="32" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>
 <g transform="translate(34 32)" fill="none" stroke="{fg}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">{glyph}</g>
 {text(66, 30, label, 18, fg, SANS, 700)}
 {text(66, 49, sub, 13, subc, SANS, 500)}"""

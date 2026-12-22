@@ -37,52 +37,52 @@
 .m3_4 { fill-opacity: 0.08; animation: m3_4 7.0s ease-out infinite; animation-delay: 1.05s; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
-<rect x="1" y="1" width="1198" height="418" rx="22" fill="#0f1115" stroke="#2a2f3a" stroke-width="1.5"/>
-<text x="48" y="58" font-family="Georgia, 'Times New Roman', serif" font-size="24" font-weight="500" fill="#f2ede4" text-anchor="start" >Four ways to learn a section</text>
-<text x="48" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >Chosen per section, inside the lesson. Change it at any time.</text>
-<text x="48" y="146" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f2ede4" text-anchor="start" >Guided</text>
-<text x="48" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.38)" text-anchor="start" >each mini-section note by note, then in time</text>
-<rect class="m0_0" x="300" y="130" width="136" height="34" rx="17" fill="#4e8a8c" stroke="#4e8a8c" stroke-opacity="0.7"/>
-<text x="368.2" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 1–2 · notes</text>
-<rect class="m0_1" x="444" y="130" width="150" height="34" rx="17" fill="#c9a24b" stroke="#c9a24b" stroke-opacity="0.7"/>
-<text x="519.5" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 1–2 · in time</text>
-<rect class="m0_2" x="603" y="130" width="136" height="34" rx="17" fill="#4e8a8c" stroke="#4e8a8c" stroke-opacity="0.7"/>
-<text x="670.8" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 3–4 · notes</text>
-<rect class="m0_3" x="747" y="130" width="150" height="34" rx="17" fill="#c9a24b" stroke="#c9a24b" stroke-opacity="0.7"/>
-<text x="822.0999999999999" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 3–4 · in time</text>
-<rect class="m0_4" x="905" y="130" width="46" height="34" rx="17" fill="#2a2f3a" stroke="#2a2f3a" stroke-opacity="0.7"/>
-<text x="928.1999999999998" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >…</text>
-<rect class="m0_5" x="959" y="130" width="116" height="34" rx="17" fill="#7fa06f" stroke="#7fa06f" stroke-opacity="0.7"/>
-<text x="1017.0499999999998" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >whole section</text>
-<text x="48" y="208" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f2ede4" text-anchor="start" >Mini-sections</text>
-<text x="48" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.38)" text-anchor="start" >each mini-section in time</text>
-<rect class="m1_0" x="300" y="192" width="150" height="34" rx="17" fill="#c9a24b" stroke="#c9a24b" stroke-opacity="0.7"/>
-<text x="375.1" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 1–2 · in time</text>
-<rect class="m1_1" x="458" y="192" width="150" height="34" rx="17" fill="#c9a24b" stroke="#c9a24b" stroke-opacity="0.7"/>
-<text x="533.3" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 3–4 · in time</text>
-<rect class="m1_2" x="616" y="192" width="150" height="34" rx="17" fill="#c9a24b" stroke="#c9a24b" stroke-opacity="0.7"/>
-<text x="691.5" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 5–6 · in time</text>
-<rect class="m1_3" x="775" y="192" width="150" height="34" rx="17" fill="#c9a24b" stroke="#c9a24b" stroke-opacity="0.7"/>
-<text x="849.6999999999999" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 7–8 · in time</text>
-<rect class="m1_4" x="933" y="192" width="116" height="34" rx="17" fill="#7fa06f" stroke="#7fa06f" stroke-opacity="0.7"/>
-<text x="990.65" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >whole section</text>
-<text x="48" y="270" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f2ede4" text-anchor="start" >Whole section</text>
-<text x="48" y="290" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.38)" text-anchor="start" >straight to the tempo ladder</text>
-<rect class="m2_0" x="300" y="254" width="116" height="34" rx="17" fill="#7fa06f" stroke="#7fa06f" stroke-opacity="0.7"/>
-<text x="357.85" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >whole section</text>
-<text x="48" y="332" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f2ede4" text-anchor="start" >Notes only</text>
-<text x="48" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.38)" text-anchor="start" >note by note, no timing</text>
-<rect class="m3_0" x="300" y="316" width="136" height="34" rx="17" fill="#4e8a8c" stroke="#4e8a8c" stroke-opacity="0.7"/>
-<text x="368.2" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 1–2 · notes</text>
-<rect class="m3_1" x="444" y="316" width="136" height="34" rx="17" fill="#4e8a8c" stroke="#4e8a8c" stroke-opacity="0.7"/>
-<text x="512.6" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 3–4 · notes</text>
-<rect class="m3_2" x="589" y="316" width="136" height="34" rx="17" fill="#4e8a8c" stroke="#4e8a8c" stroke-opacity="0.7"/>
-<text x="657.0" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >bars 5–6 · notes</text>
-<rect class="m3_3" x="733" y="316" width="46" height="34" rx="17" fill="#2a2f3a" stroke="#2a2f3a" stroke-opacity="0.7"/>
-<text x="756.1999999999999" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >…</text>
-<rect class="m3_4" x="787" y="316" width="116" height="34" rx="17" fill="#4e8a8c" stroke="#4e8a8c" stroke-opacity="0.7"/>
-<text x="845.05" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f2ede4" text-anchor="middle" >whole · notes</text>
-<circle cx="54" cy="390" r="6" fill="#4e8a8c"/><text x="68" y="395" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >notes: note by note, the music waits for the right keys</text>
-<circle cx="467.5" cy="390" r="6" fill="#c9a24b"/><text x="481.5" y="395" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >in time: a scored take with a count-in</text>
-<circle cx="763.7" cy="390" r="6" fill="#7fa06f"/><text x="777.7" y="395" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(242,237,228,0.62)" text-anchor="start" >whole section: on the tempo ladder</text>
+<rect x="1" y="1" width="1198" height="418" rx="22" fill="#141517" stroke="#2e3035" stroke-width="1.5"/>
+<text x="48" y="58" font-family="Georgia, 'Times New Roman', serif" font-size="24" font-weight="500" fill="#f1eee8" text-anchor="start" >Four ways to learn a section</text>
+<text x="48" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >Chosen per section, inside the lesson. Change it at any time.</text>
+<text x="48" y="146" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f1eee8" text-anchor="start" >Guided</text>
+<text x="48" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.56)" text-anchor="start" >each mini-section note by note, then in time</text>
+<rect class="m0_0" x="330" y="130" width="136" height="34" rx="17" fill="#6f9fd8" stroke="#6f9fd8" stroke-opacity="0.7"/>
+<text x="398.2" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 1–2 · notes</text>
+<rect class="m0_1" x="474" y="130" width="150" height="34" rx="17" fill="#d0a85c" stroke="#d0a85c" stroke-opacity="0.7"/>
+<text x="549.5" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 1–2 · in time</text>
+<rect class="m0_2" x="633" y="130" width="136" height="34" rx="17" fill="#6f9fd8" stroke="#6f9fd8" stroke-opacity="0.7"/>
+<text x="700.8" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 3–4 · notes</text>
+<rect class="m0_3" x="777" y="130" width="150" height="34" rx="17" fill="#d0a85c" stroke="#d0a85c" stroke-opacity="0.7"/>
+<text x="852.0999999999999" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 3–4 · in time</text>
+<rect class="m0_4" x="935" y="130" width="46" height="34" rx="17" fill="#2e3035" stroke="#2e3035" stroke-opacity="0.7"/>
+<text x="958.1999999999998" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >…</text>
+<rect class="m0_5" x="989" y="130" width="116" height="34" rx="17" fill="#8db57d" stroke="#8db57d" stroke-opacity="0.7"/>
+<text x="1047.0499999999997" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >whole section</text>
+<text x="48" y="208" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f1eee8" text-anchor="start" >Mini-sections</text>
+<text x="48" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.56)" text-anchor="start" >each mini-section in time</text>
+<rect class="m1_0" x="330" y="192" width="150" height="34" rx="17" fill="#d0a85c" stroke="#d0a85c" stroke-opacity="0.7"/>
+<text x="405.1" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 1–2 · in time</text>
+<rect class="m1_1" x="488" y="192" width="150" height="34" rx="17" fill="#d0a85c" stroke="#d0a85c" stroke-opacity="0.7"/>
+<text x="563.3" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 3–4 · in time</text>
+<rect class="m1_2" x="646" y="192" width="150" height="34" rx="17" fill="#d0a85c" stroke="#d0a85c" stroke-opacity="0.7"/>
+<text x="721.5" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 5–6 · in time</text>
+<rect class="m1_3" x="805" y="192" width="150" height="34" rx="17" fill="#d0a85c" stroke="#d0a85c" stroke-opacity="0.7"/>
+<text x="879.6999999999999" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 7–8 · in time</text>
+<rect class="m1_4" x="963" y="192" width="116" height="34" rx="17" fill="#8db57d" stroke="#8db57d" stroke-opacity="0.7"/>
+<text x="1020.65" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >whole section</text>
+<text x="48" y="270" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f1eee8" text-anchor="start" >Whole section</text>
+<text x="48" y="290" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.56)" text-anchor="start" >straight to the tempo ladder</text>
+<rect class="m2_0" x="330" y="254" width="116" height="34" rx="17" fill="#8db57d" stroke="#8db57d" stroke-opacity="0.7"/>
+<text x="387.85" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >whole section</text>
+<text x="48" y="332" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#f1eee8" text-anchor="start" >Notes only</text>
+<text x="48" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.56)" text-anchor="start" >note by note, no timing</text>
+<rect class="m3_0" x="330" y="316" width="136" height="34" rx="17" fill="#6f9fd8" stroke="#6f9fd8" stroke-opacity="0.7"/>
+<text x="398.2" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 1–2 · notes</text>
+<rect class="m3_1" x="474" y="316" width="136" height="34" rx="17" fill="#6f9fd8" stroke="#6f9fd8" stroke-opacity="0.7"/>
+<text x="542.6" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 3–4 · notes</text>
+<rect class="m3_2" x="619" y="316" width="136" height="34" rx="17" fill="#6f9fd8" stroke="#6f9fd8" stroke-opacity="0.7"/>
+<text x="687.0" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >bars 5–6 · notes</text>
+<rect class="m3_3" x="763" y="316" width="46" height="34" rx="17" fill="#2e3035" stroke="#2e3035" stroke-opacity="0.7"/>
+<text x="786.1999999999999" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >…</text>
+<rect class="m3_4" x="817" y="316" width="116" height="34" rx="17" fill="#6f9fd8" stroke="#6f9fd8" stroke-opacity="0.7"/>
+<text x="875.05" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#f1eee8" text-anchor="middle" >whole · notes</text>
+<circle cx="54" cy="390" r="6" fill="#6f9fd8"/><text x="68" y="395" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >notes: note by note, the music waits for the right keys</text>
+<circle cx="467.5" cy="390" r="6" fill="#d0a85c"/><text x="481.5" y="395" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >in time: a scored take with a count-in</text>
+<circle cx="763.7" cy="390" r="6" fill="#8db57d"/><text x="777.7" y="395" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="rgba(241,238,232,0.68)" text-anchor="start" >whole section: on the tempo ladder</text>
 </svg>
