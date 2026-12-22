@@ -35,15 +35,16 @@ TAKE = """async ([pid, pause]) => new Promise((resolve) => {
     if (m.type === 'result' || m.type === 'error') { ws.close(); resolve({seen, result: m}); } };
   setTimeout(() => resolve({seen, timeout: true}), 30000); })"""
 
-PLAYED = """async (pid) => new Promise((resolve) => {
+PLAYED = """async (pid) => { const score = await (await fetch(`/api/pieces/${pid}/score`)).json(), bar = score.notes.filter((n) => n.bar === 1);
+  return new Promise((resolve) => {
   const ws = new WebSocket(`ws://${location.host}/ws/play`);
   ws.onopen = () => ws.send(JSON.stringify({type: 'start', piece_id: pid, first_bar: 1, last_bar: 1, tempo_percent: 100,
                                             hands: 'both', source: 'virtual', lead_in: 0.5}));
   ws.onmessage = (e) => { const m = JSON.parse(e.data);
-    if (m.type === 'started') [60, 64, 67].forEach((pitch, i) => setTimeout(() => { ws.send(JSON.stringify({type: 'note', kind: 'on', pitch, velocity: 80}));
-      setTimeout(() => ws.send(JSON.stringify({type: 'note', kind: 'off', pitch, velocity: 0})), 200); }, 700 + i * 300));
+    if (m.type === 'started') bar.forEach(({pitch, start}) => setTimeout(() => { ws.send(JSON.stringify({type: 'note', kind: 'on', pitch, velocity: 80}));
+      setTimeout(() => ws.send(JSON.stringify({type: 'note', kind: 'off', pitch, velocity: 0})), 200); }, 500 + start * 1000));
     if (m.type === 'result' || m.type === 'error') { ws.close(); resolve(m); } };
-  setTimeout(() => resolve({timeout: true}), 30000); })"""
+  setTimeout(() => resolve({timeout: true}), 30000); }); }"""
 
 MIDI = """() => new Promise((resolve) => {
   window.PianalyticsAndroid = { midiInputs: () => JSON.stringify(['Stand-in Piano']),
@@ -117,6 +118,7 @@ def main() -> None:
         page.evaluate("""async () => { const c = document.createElement('canvas'); c.width = c.height = 32; c.getContext('2d').fillRect(0, 0, 32, 32);
           const b = await new Promise((r) => c.toBlob(r, 'image/png')); await fetch('/api/profile/avatar', {method: 'PUT', headers: {'content-type': 'image/png'}, body: b}); }""")
         page.goto(base + "/#/profile")
+        page.wait_for_timeout(1500)  # saved a moment after the change
         page.reload()
         page.wait_for_selector("#pianalytics-boot", state="detached", timeout=120000)
         page.wait_for_function("() => [...document.querySelectorAll('.avatar img, .avatar')].some((e) => /blob:/.test(e.src || e.style.backgroundImage))", timeout=10000)

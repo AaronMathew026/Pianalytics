@@ -30,6 +30,7 @@ async function loadPicture(p: Profile, kind: Kind) {
   const r = await fetch(address(p, kind)).catch(() => null);
   if (!r?.ok) return;
   fetched.set(address(p, kind), URL.createObjectURL(await r.blob()));
+  if (profile) profile = { ...profile }; // a new object: what shows it only draws again when it changes
   tell();
 }
 /** Where to show a picture from: its hash makes a new one load at once. */
