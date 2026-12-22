@@ -3,12 +3,13 @@
 import { Minus, Play, Plus, RotateCcw } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DrillResult } from '../api';
+import { plural } from '../format';
 import { useSettings } from '../prefs';
 import { keep, Studio, Summary, useWidth, useWrong } from '../screens/Skills';
 import { playClick } from '../viz/transport';
 import { Keyboard, span, useKeys } from './keys';
 import { keyLabel } from './theory';
-import { phrase, TIMED, TimedJudge, type Mark } from './timed';
+import { phrase, readyFor, TIMED, TimedJudge, type Mark } from './timed';
 
 const Sheet = lazy(() => import('../viz/Sheet'));
 const LINES = 4;
@@ -34,7 +35,7 @@ export function ReadInTime({ mode }: { mode: ReactNode }) {
   const [marks, setMarks] = useState<Map<number, Mark>>(NONE);
   const [count, setCount] = useState<number | null>(null);
   const [first, setFirst] = useState(true); // the first go at this line
-  const [tally, setTally] = useState({ right: 0, onTime: 0, total: 0, seconds: 0 });
+  const [tally, setTally] = useState({ right: 0, onTime: 0, wrong: 0, total: 0, seconds: 0 });
   const [done, setDone] = useState<DrillResult | null | undefined>(undefined);
   const [wrong, showWrong] = useWrong();
   const zero = useRef(0); // when the first bar begins, on the page's clock
@@ -69,7 +70,7 @@ export function ReadInTime({ mode }: { mode: ReactNode }) {
     } catch {
       /* a private window: chosen again next time */
     }
-    setTally({ right: 0, onTime: 0, total: 0, seconds: 0 });
+    setTally({ right: 0, onTime: 0, wrong: 0, total: 0, seconds: 0 });
     setDone(undefined);
     fresh(lv, tempo, 0);
   };
@@ -90,7 +91,7 @@ export function ReadInTime({ mode }: { mode: ReactNode }) {
     setCount(null);
     setPhase('over');
     if (!first) return;
-    const now = { right: tally.right + c.right, onTime: tally.onTime + c.onTime, total: tally.total + c.total, seconds: tally.seconds + seconds };
+    const now = { right: tally.right + c.right, onTime: tally.onTime + c.onTime, wrong: tally.wrong + c.wrong, total: tally.total + c.total, seconds: tally.seconds + seconds };
     setTally(now);
     setFirst(false);
   };
@@ -133,7 +134,7 @@ export function ReadInTime({ mode }: { mode: ReactNode }) {
   const [low, high] = useMemo(() => span(range, width), [range, width]);
   const c = phase === 'over' ? judge.current?.count() : undefined;
   const tempo = (d: number) => begin(level, Math.max(40, Math.min(120, bpm + d)));
-  const good = tally.total ? tally.right / tally.total : 0, steady = tally.total ? tally.onTime / tally.total : 0;
+  const good = tally.total ? tally.right / tally.total : 0, ready = readyFor(tally);
   return (
     <Studio
       title="Sight reading"
@@ -174,11 +175,11 @@ export function ReadInTime({ mode }: { mode: ReactNode }) {
         <Summary
           title={`${tally.right} of ${tally.total} notes`}
           lines={[
-            `${tally.onTime} of them on the beat`,
-            good >= 0.9 && steady >= 0.7 && level < TIMED.length - 1 ? 'Ready for the next level.' : good < 0.6 ? 'Take the tempo down, and keep going past mistakes: the beat matters more than any one note.' : 'Look one beat ahead of your hands.',
+            `${tally.onTime} of them on the beat${tally.wrong ? `, and ${plural(tally.wrong, 'wrong key')}` : ''}`,
+            ready && level < TIMED.length - 1 ? 'Ready for the next level.' : good < 0.6 ? 'Take the tempo down, and keep going past mistakes: the beat matters more than any one note.' : tally.wrong > 0.1 * tally.total ? 'Find the first note before you start, then move by steps from it.' : 'Look one beat ahead of your hands.',
           ]}
           result={done}
-          again={() => begin(good >= 0.9 && steady >= 0.7 ? Math.min(TIMED.length - 1, level + 1) : level)}
+          again={() => begin(ready ? Math.min(TIMED.length - 1, level + 1) : level)}
         />
       ) : (
         <>

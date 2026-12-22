@@ -224,5 +224,6 @@ def test_plan_works_on_each_hand_first_and_never_asks_for_the_same_thing_twice(g
         steps = plan_session(guide, states, [], date(2026, 12, 1), lambda first, last: two)["steps"]
         keys = [(s["first_bar"], s["last_bar"], s["tempo_percent"], s["hands"]) for s in steps]
         assert len(set(keys)) == len(keys) and steps[-1]["kind"] == "run"
+        assert max(s["tempo_percent"] for s in steps) == steps[-1]["tempo_percent"]
         if two and any(d.hands == "both" for d in guide.sections[0].drills[:1]):
             assert [s["hands"] for s in steps[:2]] == ["R", "L"]

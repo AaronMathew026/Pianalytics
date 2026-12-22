@@ -65,7 +65,7 @@ kept with the take, but not judged. **Measure the delay** there times your setup
 
 ```sh
 cd server && ../.venv/bin/python -m pytest     # Python: 278 tests
-cd web && npm test                             # TypeScript (vitest): 57 tests
+cd web && npm test                             # TypeScript (vitest): 60 tests
 cd web && npm run typecheck                    # tsc, strict
 ```
 
@@ -74,7 +74,7 @@ Results for the final commit of this build:
 | Suite | Platform | Result |
 |---|---|---|
 | pytest, 278 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | all passed on both, except one that is only for Windows and is skipped here |
-| vitest, 57 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
+| vitest, 60 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
 fake runner. The test suite never calls the real CLI and costs nothing.

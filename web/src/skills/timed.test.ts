@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { phrase, TIMED, TimedJudge } from './timed';
+import { phrase, readyFor, TIMED, TimedJudge } from './timed';
 
 const rng = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
@@ -29,4 +29,10 @@ describe('reading in time', () => {
     j.tick(p.score.duration + 1);
     expect(j.count()).toMatchObject({ right: 2, onTime: 1, early: 1, wrong: 1, missed: p.score.notes.length - 2 });
   });
+});
+
+it('sends nobody to the next level for finding the notes by trying keys', () => {
+  expect(readyFor({ right: 20, onTime: 18, wrong: 1, total: 20 })).toBe(true);
+  expect(readyFor({ right: 20, onTime: 18, wrong: 9, total: 20 })).toBe(false);
+  expect(readyFor({ right: 0, onTime: 0, wrong: 0, total: 0 })).toBe(false);
 });

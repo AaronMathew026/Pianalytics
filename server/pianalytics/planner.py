@@ -99,14 +99,15 @@ def plan_session(guide: Guide, states: list[SectionState], attempts: list[dict],
         drill = max(sec.drills, key=lambda d: (overlap(d), -d.problem))  # weak bars first, else the top problem
         problem = sec.problems[drill.problem]
         why = f"{problem.type.replace('_', ' ')}: {problem.description}"
-        same = (drill.first_bar, drill.last_bar, drill.tempo_percent) == (sec.first_bar, sec.last_bar, cur.rung)
+        tempo = min(drill.tempo_percent, cur.rung)  # no drill is faster than the run it prepares
+        same = (drill.first_bar, drill.last_bar, tempo) == (sec.first_bar, sec.last_bar, cur.rung)
         if drill.hands == "both" and two_hands(drill.first_bar, drill.last_bar):
             # playing the hands together is worked on one hand at a time first
             where = f"bars {drill.first_bar}-{drill.last_bar}" if drill.last_bar > drill.first_bar else f"bar {drill.first_bar}"
-            steps += [Step("drill", f"Drill: {name} hand alone, {where}", drill.first_bar, drill.last_bar, drill.tempo_percent, h, sec.id, why)
+            steps += [Step("drill", f"Drill: {name} hand alone, {where}", drill.first_bar, drill.last_bar, tempo, h, sec.id, why)
                       for h, name in (("R", "Right"), ("L", "Left"))]
         if not (same and (drill.hands == "both" or not two_hands(drill.first_bar, drill.last_bar))):  # not the run twice over
-            steps.append(Step("drill", f"Drill: {drill.instruction}", drill.first_bar, drill.last_bar, drill.tempo_percent,
+            steps.append(Step("drill", f"Drill: {drill.instruction}", drill.first_bar, drill.last_bar, tempo,
                               drill.hands, sec.id, why))
         steps.append(Step("run", f"Straight through: {sec.id}, bars {sec.first_bar}-{sec.last_bar} at {cur.rung}%",
                           sec.first_bar, sec.last_bar, cur.rung, "both", sec.id,

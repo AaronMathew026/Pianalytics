@@ -9,6 +9,7 @@ import { TOUCH } from '../platform';
 import { barsToTimeline, isBlack, pitchRange, toTimeline, type ScoreNote, type TimelineNote } from '../viz/layout';
 import type { Transport } from '../viz/transport';
 import { isTyping, SOURCE_LABEL, type ComputerKeys, type PlaySocket, type Source } from './input';
+import type { Hands } from './steps';
 
 export interface Slots {
   head: HTMLElement | null;
@@ -18,7 +19,7 @@ export interface Slots {
   bar: HTMLElement | null;
 }
 export type NoteSink = (kind: 'on' | 'off', pitch: number, velocity: number) => void;
-export type StepResult = { kind: 'notes'; wrong: number; clean: number; total: number } | { kind: 'time'; result: TakeResult; passed: boolean };
+export type StepResult = { kind: 'notes'; wrong: number; clean: number; total: number } | { kind: 'time'; result: TakeResult; passed: boolean; tempo: number; hands: Hands };
 
 export interface MidiState {
   state: 'off' | 'waiting' | 'connected' | 'disconnected' | 'error';

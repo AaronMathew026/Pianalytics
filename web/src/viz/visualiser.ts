@@ -179,6 +179,8 @@ export class Stage {
   readonly targets = new Map<number, 'L' | 'R'>();
   /** What to write on a key to play now instead of its name: the computer keyboard's letter. */
   keyText: ((pitch: number) => string | undefined) | null = null;
+  /** In time: the keys a passage uses, which carry their letter all along. */
+  capKeys: number[] = [];
   /** Write note names on the falling notes (note-by-note learning). */
   noteNames = false;
   private range: [number, number] = [48, 83];
@@ -506,6 +508,7 @@ export class Stage {
     for (const [pitch, v] of this.pressed) if (kb.black[pitch]) this.lightKey(pitch, v.verdict === 'wrong' ? COLORS.wrong : COLORS[v.hand]);
     for (const [pitch, hand] of this.targets) if (kb.black[pitch]) this.targetKey(pitch, hand);
     for (const [pitch] of this.targets) this.keyLabel(pitch);
+    if (this.keyText) for (const pitch of this.capKeys) if (!this.targets.has(pitch)) this.keyCap(pitch);
 
     // ghosts of missed notes fall through the hit line and over the keys, at 25%
     for (const key of ['gR', 'gL'] as BatchKey[]) {
@@ -632,9 +635,18 @@ export class Stage {
     ctx.fillStyle = black ? '#f2ede4' : '#0f1115';
     const x = kb.x[pitch] + kb.w[pitch] / 2, y = hitY + (black ? kbH * 0.62 - 8 : kbH - 20);
     ctx.fillText(name(pitch), x, y);
-    // the computer key that plays it: a keycap above the name, so the two letters cannot be mixed up
+    this.keyCap(pitch);
+  }
+
+  /** The computer key that plays it: a keycap above the name, so the two letters cannot be mixed up. */
+  private keyCap(pitch: number) {
+    const { ctx, kb, hitY, kbH } = this;
     const letter = this.keyText?.(pitch);
-    if (!letter) return;
+    if (!letter || !kb.w[pitch]) return;
+    const black = kb.black[pitch] === 1;
+    const x = kb.x[pitch] + kb.w[pitch] / 2, y = hitY + (black ? kbH * 0.62 - 8 : kbH - 20);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = black ? '#f2ede4' : '#0f1115';
     const s = Math.min(20, kb.w[pitch] - 2);
     ctx.lineWidth = 1;
     ctx.strokeStyle = ctx.fillStyle;

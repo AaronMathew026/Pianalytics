@@ -10,7 +10,7 @@ import type { Session } from '../session';
 import { Kbd, Segmented, toast } from '../ui';
 import { beatsOf, countInFor } from '../viz/layout';
 import { PlayBar } from '../viz/PlayBar';
-import { coverage, KEYS_SPAN } from './input';
+import { coverage, KEY_LETTER, KEYS_SPAN } from './input';
 import { midiText, passageView, Portal, useListen, useStepKeys, type Ctx, type StepResult } from './parts';
 import { StepHead } from './StepHead';
 import type { Hands, Step } from './steps';
@@ -42,10 +42,11 @@ export function TimeStep({ ctx, step, drill, locked, onResult, onNext }: { ctx: 
   const oneHand = useMemo(() => {
     if (TOUCH || ctx.source !== 'virtual' || step.hands !== 'both') return null;
     const of = (h: Hands) => coverage(score.notes.filter((n) => n.bar >= step.firstBar && n.bar <= step.lastBar && (h === 'both' || n.hand === h)).map((n) => n.pitch));
-    if (of('both') >= passMark) return null;
+    // a note out of reach would be called missed, so both hands need every note; a whole section, enough for a clean run
+    if (of('both') >= (step.whole ? ctx.thresholds.note_accuracy : 1)) return null;
     const [R, L] = [of('R'), of('L')];
     return Math.max(R, L) < passMark ? null : R >= L ? 'R' : 'L';
-  }, [ctx.source, step, score, passMark]);
+  }, [ctx.source, step, score, passMark, ctx.thresholds.note_accuracy]);
   const [hands, setHands] = useState<Hands>(oneHand ?? step.hands);
   useEffect(() => setHands(oneHand ?? step.hands), [oneHand, step.hands]);
   const [sheet, setSheet] = useState(wantsSheet);
@@ -191,7 +192,7 @@ export function TimeStep({ ctx, step, drill, locked, onResult, onNext }: { ctx: 
       setResult(m);
       setPhase('result');
       ctx.say(`${passed ? 'Passed' : 'Finished'}. ${fmtPercent(m.summary.note_accuracy)} of the notes. ${m.feedback?.diagnosis ?? ''}`);
-      onResult({ kind: 'time', result: m, passed });
+      onResult({ kind: 'time', result: m, passed, tempo, hands });
     };
     h.discarded = () => {
       over();
@@ -231,6 +232,17 @@ export function TimeStep({ ctx, step, drill, locked, onResult, onNext }: { ctx: 
     return () => ctx.setSink(null);
   });
   useEffect(() => keys.fitTo(view.notes.map((n) => n.pitch)), [keys, view]);
+  // the letters stay on the keys this passage uses
+  const typed = ctx.source === 'virtual' && !TOUCH && settings.stage.key_letters;
+  useEffect(() => {
+    const stage = transport.stage;
+    stage.capKeys = [...new Set(view.notes.map((n) => n.pitch))];
+    stage.keyText = typed ? (p) => KEY_LETTER[p - keys.octave] : null;
+    return () => {
+      stage.capKeys = [];
+      stage.keyText = null;
+    };
+  }, [transport, keys, view, typed]);
 
   // a new take, perhaps with another tempo: the view changes first, then it starts
   const [asked, setAsked] = useState(0);
@@ -287,7 +299,9 @@ export function TimeStep({ ctx, step, drill, locked, onResult, onNext }: { ctx: 
         <StepHead step={{ ...step, hands }} title={drill ? 'Work on these bars' : step.whole ? 'Play the whole section' : 'Now play it in time'}>
           {drill
             ? `Slow enough to be easy, then a little faster each time, up to ${drill.target}%.`
-            : step.whole
+            : step.whole && oneHand && hands === oneHand
+              ? `Play the ${oneHand === 'R' ? 'right' : 'left'} hand along at ${tempo}%. Get ${fmtPercent(passMark)} of its notes to move on. The tempo goes up with clean runs of both hands.`
+              : step.whole
               ? `Play along at ${tempo}%. A clean run is ${fmtPercent(ctx.thresholds.note_accuracy)} of the notes, evenly in time${locked ? '. This is practice until the section before has one: its clean run opens this section.' : ', and moves the section up to the next tempo.'}`
               : `Play along at ${tempo}%. Get ${fmtPercent(passMark)} of the notes to move on.`}
         </StepHead>

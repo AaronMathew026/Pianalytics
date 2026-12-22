@@ -193,6 +193,18 @@ export function coverage(pitches: number[]): number {
   return best / pitches.length;
 }
 
+/** Where the C under A goes for these keys: unmoved if it reaches them, else over the whole chord, else over what is
+ * left of it, else over the lowest key left. */
+export function octaveFor(left: number[], chord: number[], now: number): number {
+  const fits = (c: number, ps: number[]) => ps.every((p) => p >= c && p <= c + KEYS_SPAN);
+  if (!left.length || fits(now, left)) return now;
+  for (const ps of [chord, left, [Math.min(...left)]]) {
+    const c = Math.max(24, Math.min(96, Math.floor(Math.min(...ps) / 12) * 12));
+    if (fits(c, ps)) return c;
+  }
+  return now;
+}
+
 /** Whether the keyboard belongs to what has the focus: a text field, a menu, a dialog. A slider or a tick box does not. */
 export const isTyping = (t: EventTarget | null) =>
   !!document.querySelector('dialog[open]') || (t instanceof Element && !!t.closest('textarea, select, [contenteditable], input:not([type=range]):not([type=checkbox])'));

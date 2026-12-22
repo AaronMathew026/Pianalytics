@@ -5,7 +5,7 @@ import { noteName, plural } from '../format';
 import { TOUCH } from '../platform';
 import { Kbd } from '../ui';
 import { PlayBar } from '../viz/PlayBar';
-import { isTyping, KEY_LETTER, KEYS_SPAN } from './input';
+import { isTyping, KEY_LETTER, octaveFor } from './input';
 import { handRange, midiText, passageView, Portal, useListen, useStepKeys, type Ctx, type StepResult } from './parts';
 import { StepHead } from './StepHead';
 import { handsWord, type Step } from './steps';
@@ -36,7 +36,8 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
     const left = session.remaining();
     for (const n of g.notes) if (left.includes(n.pitch)) stage.targets.set(n.pitch, n.hand);
     // follow the hand: the computer keyboard's octave, and on a phone the keys that are shown
-    if (left.some((p) => p < keys.octave || p > keys.octave + KEYS_SPAN)) keys.fitTo([...g.pitches]);
+    const octave = octaveFor(left, [...g.pitches], keys.octave);
+    if (octave !== keys.octave) keys.setOctave(octave);
     stage.setRange(handRange([...g.pitches], view.range, stage.canvas.clientWidth, stage.keyRange));
   }, [transport, session, keys, view]);
 

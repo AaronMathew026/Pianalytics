@@ -81,6 +81,9 @@ export function phrase(level: number, bpm: number, r: Rng = Math.random): Phrase
   };
 }
 
+/** Ready for the next level: nearly every note, mostly on the beat, and without trying other keys on the way. */
+export const readyFor = (t: { right: number; onTime: number; wrong: number; total: number }) => t.total > 0 && t.right >= 0.9 * t.total && t.onTime >= 0.7 * t.total && t.wrong <= 0.1 * t.total;
+
 export type Mark = 'good' | 'early' | 'late' | 'miss';
 /** Follows the player through a phrase. Times are seconds from the first bar; `tick` before looking at the marks. */
 export class TimedJudge {

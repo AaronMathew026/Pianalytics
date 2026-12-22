@@ -488,7 +488,9 @@ function DoneInfo(props: {
     onAllDone();
   }, [all, onAllDone]);
   const mastered = p?.status === 'mastered' || p?.status === 'retained';
-  const clean = Object.values(results).some((r) => r.kind === 'time' && r.result.progress.clean);
+  // only a run of the whole section with both its hands moves it on
+  const clean = Object.values(results).some((r) => r.kind === 'time' && r.result.progress.clean && r.result.progress.gated_run);
+  const oneHanded = steps.some((s) => { const r = results[s.id]; return s.whole && r?.kind === 'time' && r.hands !== s.hands; });
   const events = Object.values(results).flatMap((r) => (r.kind === 'time' ? r.result.progress.events : []));
   const nextText = !p
     ? ''
@@ -497,7 +499,7 @@ function DoneInfo(props: {
         ? `Mastered. It comes back for a short review on ${fmtDay(p.next_review)}.`
         : 'Mastered, and kept through its reviews.'
       : p.rung < 100
-        ? `The whole section now runs at ${p.rung}%. Each clean run takes it up: 50%, 70%, then 100%.`
+        ? `The whole section now runs at ${p.rung}%. Each clean run${oneHanded ? ' with both hands' : ''} takes it up: 50%, 70%, then 100%.`
         : p.clean_days.length
           ? 'One clean run at full tempo is done. Another, on a different day, masters it.'
           : 'Two clean runs at full tempo, on different days, master it.';
@@ -523,7 +525,8 @@ function DoneInfo(props: {
               <li key={s.id}>
                 <span className="row">
                   {ok ? <Check className="good-text" aria-label="done" /> : <span className="dot" />}
-                  {stepLabel(s)}
+                  {stepLabel(r?.kind === 'time' ? { ...s, tempo: r.tempo } : s)}
+                  {r?.kind === 'time' && r.hands !== s.hands && `, ${handsWord(r.hands)}`}
                 </span>
                 {r ? (
                   <span className="muted small tabular">

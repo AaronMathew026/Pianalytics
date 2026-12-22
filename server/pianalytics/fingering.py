@@ -13,7 +13,7 @@ from .theory import midi_note_to_name
 
 _BLACK = {1, 3, 6, 8, 10}
 # (finger, higher finger): semitones that are just reachable, relaxed from, relaxed to, just reachable
-_SPAN = {(1, 2): (-5, 1, 5, 10), (1, 3): (-4, 3, 7, 12), (1, 4): (-2, 5, 9, 14), (1, 5): (1, 7, 11, 15), (2, 3): (1, 1, 2, 5),
+_SPAN = {(1, 2): (-5, 1, 5, 10), (1, 3): (-4, 3, 5, 12), (1, 4): (-2, 5, 9, 14), (1, 5): (1, 7, 11, 15), (2, 3): (1, 1, 2, 5),
          (2, 4): (1, 3, 4, 7), (2, 5): (2, 5, 8, 12), (3, 4): (1, 1, 2, 4), (3, 5): (1, 3, 4, 7), (4, 5): (1, 1, 2, 5)}
 # what each pair covers with the hand at rest on five neighbouring white keys: ties go to the nearest
 _REST = {(1, 2): 2, (1, 3): 4, (1, 4): 5, (1, 5): 7, (2, 3): 2, (2, 4): 3, (2, 5): 5, (3, 4): 1, (3, 5): 3, (4, 5): 2}

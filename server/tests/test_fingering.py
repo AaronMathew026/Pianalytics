@@ -17,6 +17,7 @@ def test_scales_as_printed():
 
 def test_a_repeated_note_keeps_its_finger_and_the_hand_stays_still():
     assert line_fingering(line("E4 E4 F4 G4 G4 F4 E4 D4 C4 C4"), "R") == [3, 3, 4, 5, 5, 4, 3, 2, 1, 1]
+    assert line_fingering(line("C4 C4 G4 G4 A4 A4 G4"), "R") == [1, 1, 4, 4, 5, 5, 4]  # Twinkle
     assert line_fingering(line("E4 D4 C4"), "R") == [3, 2, 1]
     assert line_fingering(line("G3 F3 E3 D3 C3"), "L") == [1, 2, 3, 4, 5]
 
