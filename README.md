@@ -169,6 +169,8 @@ notes look, the daily goal, and how your piano is read:
 
 - **Note detection:** filters out key bounce and ghost touches, ends notes that hang, reads the sustain
   pedal, and connects again when the piano is switched back on.
+- **Your piano's sound:** a connected piano is heard through the app on every screen, with a mute button at the top
+  (or the M key), its own volume, and a choice between the shortest delay and a steadier sound.
 - **Delay test:** tap along with a click, and scoring allows for your setup's delay.
 
 ## Accounts on your own server

@@ -1,5 +1,6 @@
 // Main-thread side of the sampled grand: loads the samples, owns the AudioContext and the worklet node,
 // and maps between the audio clock and performance.now() so the visualiser can follow what is heard.
+import type { LiveOptions } from './live-input';
 import workletUrl from './piano-worklet.ts?worker&url';
 
 interface ManifestSample {
@@ -36,7 +37,8 @@ async function sample(url: string): Promise<ArrayBuffer | null> {
 export class Piano {
   readonly ctx: AudioContext;
   private node: AudioWorkletNode;
-  private master: GainNode;
+  private piece: GainNode; // demos, replays, the piece itself
+  private own: GainNode; // what the player plays
   private wet: GainNode;
   status: PianoStatus = { state: 'idle', loaded: 0, total: 0 };
   private listeners = new Set<(s: PianoStatus) => void>();
@@ -45,13 +47,18 @@ export class Piano {
   private constructor(ctx: AudioContext, node: AudioWorkletNode) {
     this.ctx = ctx;
     this.node = node;
-    this.master = new GainNode(ctx, { gain: 0.8 });
-    const dry = new GainNode(ctx, { gain: 1 });
+    this.piece = new GainNode(ctx, { gain: 0.8 });
+    this.own = new GainNode(ctx, { gain: 0 }); // silent until the settings say how loud (live.ts)
     this.wet = new GainNode(ctx, { gain: 0.2 });
-    const reverb = new ConvolverNode(ctx, { buffer: roomImpulse(ctx, 2.2) });
-    node.connect(dry).connect(this.master);
-    node.connect(reverb).connect(this.wet).connect(this.master);
-    this.master.connect(ctx.destination);
+    const out = new GainNode(ctx), reverb = new ConvolverNode(ctx, { buffer: roomImpulse(ctx, 2.2) });
+    node.connect(this.piece, 0);
+    node.connect(this.own, 1);
+    for (const g of [this.piece, this.own]) {
+      g.connect(out);
+      g.connect(reverb);
+    }
+    reverb.connect(this.wet).connect(out);
+    out.connect(ctx.destination);
     node.port.onmessage = (e) => {
       if (e.data.type === 'loaded') this.setStatus({ ...this.status, loaded: e.data.count, state: e.data.count >= this.status.total ? 'ready' : 'loading' });
       if (e.data.type === 'stats') this.statsWaiters.splice(0).forEach((f) => f(e.data.stats));
@@ -59,9 +66,9 @@ export class Piano {
   }
 
   static async create(): Promise<Piano> {
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    const ctx = new AudioContext({ latencyHint: await latencyHint() });
     await ctx.audioWorklet.addModule(workletUrl);
-    const node = new AudioWorkletNode(ctx, 'pianalytics-piano', { numberOfInputs: 0, outputChannelCount: [2] });
+    const node = new AudioWorkletNode(ctx, 'pianalytics-piano', { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2] });
     return new Piano(ctx, node);
   }
 
@@ -121,6 +128,29 @@ export class Piano {
   pedal(down: boolean, when?: number) {
     this.node.port.postMessage({ type: 'pedal', down, when });
   }
+  /** A note or pedal of the player's own, now: raw MIDI. */
+  live(status: number, d1: number, d2: number) {
+    this.node.port.postMessage({ type: 'live', midi: [status, d1, d2] });
+  }
+  /** The player's own notes from the keys on screen or the computer keyboard. */
+  ownNote(kind: 'on' | 'off', note: number, velocity = 80) {
+    if (kind === 'on') void this.resume();
+    this.live(kind === 'on' ? 0x90 : 0x80, note, velocity);
+  }
+  /** A port whose messages are the player's own notes; they go to the audio thread directly. */
+  connectLive(port: MessagePort) {
+    this.node.port.postMessage({ type: 'livePort', port }, [port]);
+  }
+  setLiveOptions(options: LiveOptions) {
+    this.node.port.postMessage({ type: 'liveOptions', options });
+  }
+  setLiveVolume(v: number) {
+    this.own.gain.setTargetAtTime(v, this.ctx.currentTime, 0.01);
+  }
+  /** What the sound device adds between the audio thread and the ear, in ms, as far as the browser knows. */
+  get outputDelay(): number {
+    return ((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0)) * 1000;
+  }
   /** Send a batch of timed events in one message. */
   send(events: object[]) {
     if (events.length) this.node.port.postMessage(events);
@@ -130,7 +160,7 @@ export class Piano {
     this.node.port.postMessage({ type: 'allOff' });
   }
   setVolume(v: number) {
-    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    this.piece.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
   }
   setReverb(r: number) {
     this.wet.gain.setTargetAtTime(r, this.ctx.currentTime, 0.02);
@@ -174,6 +204,12 @@ function roomImpulse(ctx: BaseAudioContext, seconds: number): AudioBuffer {
     }
   }
   return buf;
+}
+
+let latencyHint: () => Promise<AudioContextOptions['latencyHint']> = async () => 'interactive';
+/** How long a buffer to ask the sound device for; read once, when the piano is made. */
+export function setLatencyHint(f: typeof latencyHint) {
+  latencyHint = f;
 }
 
 let shared: Promise<Piano> | null = null;

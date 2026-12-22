@@ -7,9 +7,13 @@ import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.WebView
 import org.json.JSONArray
 import java.util.concurrent.CountDownLatch
@@ -18,12 +22,20 @@ import java.util.concurrent.TimeUnit
 /**
  * USB (and Bluetooth) MIDI for the page, as window.PianalyticsAndroid: the server in the page lists the
  * pianos with midiInputs(), opens one with openMidi(name), and gets every note through
- * window.__pianalyticsMidi(status, data1, data2).
+ * window.__pianalyticsMidi(status, data1, data2, heard).
+ *
+ * The sound of the piano must not wait for the page, which may be busy with Python or drawing. When the page's sound
+ * is ready it calls connectLive(), and gets a message port that it hands to its audio thread. From then on every note
+ * goes there first (heard = true). Until the audio thread has answered on that port, the page passes the notes on.
  */
 class MidiBridge(context: Context, private val web: WebView) {
     private val manager: MidiManager? =
         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_MIDI)) context.getSystemService(MidiManager::class.java) else null
-    private val main = Handler(Looper.getMainLooper())
+    /** Async: a note does not queue behind the frame being drawn. */
+    private val main = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper()) else Handler(Looper.getMainLooper())
+    private var live: WebMessagePort? = null // these three only on the main thread
+    private var liveAnswers = false
+    private var gone = false
     private var device: MidiDevice? = null
     private var port: MidiOutputPort? = null
 
@@ -75,8 +87,51 @@ class MidiBridge(context: Context, private val web: WebView) {
         return ""
     }
 
+    /** The page's sound is ready: give it a port for its audio thread. */
+    @JavascriptInterface
+    fun connectLive() {
+        main.post {
+            if (gone) return@post
+            live?.close()
+            liveAnswers = false
+            val (mine, theirs) = web.createWebMessageChannel()
+            live = mine
+            mine.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                    if (live === mine && message.data == "pong") liveAnswers = true
+                }
+            })
+            web.postWebMessage(WebMessage("pianalytics-midi", arrayOf(theirs)), Uri.parse("https://${MainActivity.HOST}"))
+            mine.postMessage(WebMessage("ping"))
+        }
+    }
+
+    /** To the audio thread directly; false if there is no way there (yet). */
+    private fun sound(status: Int, d1: Int, d2: Int): Boolean {
+        val port = live
+        if (port == null || !liveAnswers) return false
+        return try {
+            port.postMessage(WebMessage("$status,$d1,$d2"))
+            true
+        } catch (_: IllegalStateException) { // the page was reloaded, and its port went with it
+            liveAnswers = false
+            false
+        }
+    }
+
+    /** The activity is going away. */
+    fun release() {
+        gone = true
+        closeMidi()
+        live?.close()
+        live = null
+    }
+
     @JavascriptInterface
     fun closeMidi() {
+        main.post { // no key is left sounding
+            if (!gone && !sound(0xB0, 123, 0)) web.evaluateJavascript("window.__pianalyticsLive&&window.__pianalyticsLive(176,123,0)", null)
+        }
         synchronized(this) {
             try {
                 port?.close()
@@ -91,7 +146,11 @@ class MidiBridge(context: Context, private val web: WebView) {
     /** Hands the port's bytes to [MidiParser] and every note on or off to the page. */
     private inner class Parser : MidiReceiver() {
         private val parser = MidiParser { status, d1, d2 ->
-            main.post { web.evaluateJavascript("window.__pianalyticsMidi&&window.__pianalyticsMidi($status,$d1,$d2)", null) }
+            main.post {
+                if (gone) return@post
+                val heard = sound(status, d1, d2)
+                web.evaluateJavascript("window.__pianalyticsMidi&&window.__pianalyticsMidi($status,$d1,$d2,$heard)", null)
+            }
         }
 
         override fun onSend(msg: ByteArray, offset: Int, length: Int, timestamp: Long) = parser.feed(msg, offset, length)

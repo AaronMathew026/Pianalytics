@@ -133,7 +133,7 @@ export function NotesStep({ ctx, step, onFinished, onNext }: { ctx: Ctx; step: S
   // what the learner plays
   useEffect(() => {
     ctx.setSink((kind, pitch, velocity) => {
-      if (ctx.source !== 'midi' || ctx.settings.audio.play_input) ctx.sound(kind, pitch, velocity);
+      if (ctx.source !== 'midi') ctx.sound(kind, pitch, velocity);
       if (kind === 'off') {
         transport.stage.pressed.delete(pitch);
         session.noteOff(pitch);

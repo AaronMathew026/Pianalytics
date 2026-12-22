@@ -7,6 +7,15 @@ import { applyStageLook } from './viz/visualiser';
 
 let payload: SettingsPayload | null = null;
 const listeners = new Set<() => void>();
+let ready: (s: Settings) => void = () => {};
+const loaded = new Promise<Settings>((f) => (ready = f));
+/** Resolves once the settings are here. */
+export const settingsLoaded = () => loaded;
+export const currentSettings = () => payload?.settings ?? null;
+/** What the server has confirmed, without changes still on their way. */
+export const savedSettings = () => saved?.settings ?? null;
+/** Called with every change, for what is not a component. */
+export const onSettings = (f: (s: Settings) => void) => void listeners.add(() => payload && f(payload.settings));
 let pending: Record<string, unknown> = {};
 let timer = 0;
 
@@ -20,6 +29,7 @@ export function merge<T>(base: T, patch: unknown): T {
 
 function set(p: SettingsPayload) {
   payload = p;
+  ready(p.settings);
   applyAppearance(p.settings);
   listeners.forEach((f) => f());
 }

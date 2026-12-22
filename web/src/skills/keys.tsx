@@ -35,19 +35,18 @@ export function useKeys(on: { note?: NoteHandler; off?: (pitch: number, at: numb
   const [sound, setSound] = useState<Sound | null>(null);
   const handlers = useRef(on);
   handlers.current = on;
-  const live = useRef({ sound: null as Sound | null, hear: true });
-  live.current = { sound, hear: settings?.audio.play_input ?? true };
+  const live = useRef({ sound: null as Sound | null });
+  live.current = { sound };
   const computer = useRef<ComputerKeys | null>(null);
   const timers = useRef<number[]>([]);
 
   const act = useMemo(() => {
-    const note = (kind: 'on' | 'off', pitch: number, velocity: number, hear: boolean) => {
+    const note = (kind: 'on' | 'off', pitch: number, velocity: number, here: boolean) => {
       const at = performance.now(), piano = live.current.sound;
+      if (here) piano?.ownNote(kind, pitch, velocity); // the USB piano is always heard (audio/live.ts)
       if (kind === 'on') {
-        if (hear) void piano?.resume().then(() => piano.noteOn(pitch, velocity));
         handlers.current.note?.(pitch, velocity, at);
       } else {
-        piano?.noteOff(pitch);
         handlers.current.off?.(pitch, at);
       }
       setHeld((h) => {
@@ -96,8 +95,8 @@ export function useKeys(on: { note?: NoteHandler; off?: (pitch: number, at: numb
         setPort(state === 'connected' ? (p ?? 'your piano') : null);
         if (state !== 'connected') setHeld(new Set());
       },
-      input: (kind, pitch, velocity) => act.note(kind, pitch, velocity, live.current.hear),
-      pedal: (down) => (setPedal(down), live.current.sound?.pedal(down)),
+      input: (kind, pitch, velocity) => act.note(kind, pitch, velocity, false),
+      pedal: setPedal,
     };
     socket.listen('midi', null);
     const k = (computer.current = new ComputerKeys());
@@ -108,7 +107,6 @@ export function useKeys(on: { note?: NoteHandler; off?: (pitch: number, at: numb
       gone = true;
       off();
       act.stopDemo();
-      live.current.sound?.pedal(false);
       socket.dispose();
       k.dispose();
     };

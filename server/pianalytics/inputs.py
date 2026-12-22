@@ -10,6 +10,10 @@ Every source delivers :class:`NoteEvent` objects to a sink on the asyncio event-
   runs on rtmidi's thread and hands events to the loop with ``call_soon_threadsafe``. It survives the piano
   being unplugged or switched off: a watcher notices, says so, and opens the port again when it comes back.
 
+A MIDI port can be opened once (on Windows, by one program and one time only), but several parts of the app want the
+notes at the same time: the sound of the piano, the lesson that follows it and the take that judges it.
+:class:`MidiHub` opens the port for all of them and passes every note on.
+
 Every MIDI source runs its messages through one :class:`NoteFilter`, which takes out what is not playing (key
 bounce, ghost touches, hung notes), reads the sustain pedal and corrects for the setup's measured delay.
 
@@ -18,6 +22,7 @@ Real-hardware status: MidiInputSource has only been exercised with injected mido
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import sys
 import threading
@@ -26,6 +31,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from .simulate import PlayedNote
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +45,7 @@ class NoteEvent:
 
 
 Sink = Callable[[NoteEvent], None]
-StatusSink = Callable[[str, "str | None"], None]  # ("connected" | "disconnected" | "waiting", port name)
+StatusSink = Callable[[str, "str | None"], None]  # ("connected" | "disconnected" | "waiting" | "busy", port name)
 
 
 @dataclass(frozen=True)
@@ -132,6 +139,7 @@ def now_event(kind: str, pitch: int, velocity: int) -> NoteEvent:
 class NoteSource:
     name = "source"
     on_status: StatusSink | None = None  # told (on the loop) when a MIDI piano goes away and comes back
+    connected = False  # a MIDI piano is there and open
 
     def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
         raise NotImplementedError
@@ -304,6 +312,10 @@ class MidiInputSource(NoteSource):
         self._stop = threading.Event()
         self._watcher: threading.Thread | None = None
 
+    @property
+    def connected(self) -> bool:
+        return self._port is not None
+
     def _call(self, fn, *args) -> None:
         if self._loop is not None:
             try:
@@ -332,8 +344,8 @@ class MidiInputSource(NoteSource):
         name = pick_port(names, self.wanted)
         if name is None:
             return False
-        self._port = mido.open_input(name, callback=self._on_message)
         self.port_name = name
+        self._port = mido.open_input(name, callback=self._on_message)
         return True
 
     def _close(self) -> None:
@@ -347,10 +359,16 @@ class MidiInputSource(NoteSource):
     def start(self, sink: Sink, loop: asyncio.AbstractEventLoop) -> None:
         import mido
         self._sink, self._loop = sink, loop
-        if not self._open(mido.get_input_names()):
-            if not self._wait:
+        names: list[str] = []
+        try:
+            names = mido.get_input_names()
+            if not self._open(names) and not self._wait:
                 raise RuntimeError("no MIDI input devices found: is the piano connected and switched on?")
-            self._status("waiting")
+        except Exception:  # the driver failed, or the port is there but will not open: another program has it
+            if not self._wait:
+                raise
+        if not self.connected:  # the watcher keeps trying
+            self._status("busy" if pick_port(names, self.wanted) else "waiting")
         self._watcher = threading.Thread(target=self._watch, name="pianalytics-midi-watch", daemon=True)
         self._watcher.start()
 
@@ -374,3 +392,171 @@ class MidiInputSource(NoteSource):
         if self._watcher is not None:
             self._watcher.join(timeout=2.0)
         self._close()
+
+
+class HubSource(NoteSource):
+    """One listener of a :class:`MidiHub`. It hears a key go up only if it heard it go down."""
+    name = "midi"
+
+    def __init__(self, hub: MidiHub, sink: Sink, on_status: StatusSink | None):
+        self._hub, self._sink, self.on_status = hub, sink, on_status
+        self._down: set[int] = set()
+        self._pedal = False
+
+    @property
+    def port_name(self) -> str | None:
+        return self._hub.port_name
+
+    @property
+    def connected(self) -> bool:
+        return self._hub.connected
+
+    def _hear(self, ev: NoteEvent) -> None:
+        if ev.kind == "on":
+            self._down.add(ev.pitch)
+        elif ev.kind == "off":
+            if ev.pitch not in self._down:
+                return
+            self._down.discard(ev.pitch)
+        elif ev.kind == "pedal":
+            if (ev.velocity > 0) == self._pedal:
+                return
+            self._pedal = ev.velocity > 0
+        self._sink(ev)
+
+    def _release(self) -> None:
+        for p in sorted(self._down):
+            self._hear(now_event("off", p, 0))
+        self._hear(now_event("pedal", 0, 0))
+
+    def stop(self) -> None:
+        """Safe from any thread, and does not wait for the port to close."""
+        self._hub._leave(self)
+
+
+class MidiHub:
+    """The one owner of the MIDI port. It is open while anybody listens; whoever joined first hears each note first."""
+
+    def __init__(self) -> None:
+        self._listeners: list[HubSource] = []
+        self._source: NoteSource | None = None
+        self._wanted: str | None = None
+        self._options = MidiOptions()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock = asyncio.Lock()
+        self._state: tuple[str, str | None] = ("waiting", None)
+        self._joining = 0  # listeners on their way in, for whom the port stays open
+        self._closing: asyncio.Future | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._source is not None and self._source.connected
+
+    @property
+    def port_name(self) -> str | None:
+        return getattr(self._source, "port_name", None)
+
+    @property
+    def busy(self) -> bool:
+        """The piano is there, but another program has it."""
+        return self._state[0] == "busy" and not self.connected
+
+    async def listen(self, port: str | None, options: MidiOptions, sink: Sink, on_status: StatusSink | None = None,
+                     wait: bool = True) -> HubSource:
+        """Join in, opening the port if nobody has yet. ``port`` None: whichever is open, else the first piano found.
+        Without ``wait`` a missing piano is an error; with it, the listener is told when one appears."""
+        sub = HubSource(self, sink, on_status)
+        self._joining += 1
+        try:
+            async with self._lock:
+                self._loop = asyncio.get_running_loop()
+                await self._open(port if port or self._source is None else self._wanted, options)
+                if not wait and not self.connected:
+                    raise RuntimeError("another program is using the piano" if self.busy else
+                                       "no MIDI input devices found: is the piano connected and switched on?")
+                self._listeners.append(sub)
+        finally:
+            self._joining -= 1
+            self._close_if_unused()
+        return sub
+
+    async def configure(self, port: str | None, options: MidiOptions) -> None:
+        """The settings changed: everybody listening moves along."""
+        async with self._lock:
+            if self._source is not None:
+                await self._open(port, options)
+
+    async def _open(self, port: str | None, options: MidiOptions) -> None:
+        if self._source is not None and port == self._wanted and options == self._options:
+            return
+        if self._source is not None:
+            for sub in tuple(self._listeners):
+                sub._release()
+            self._close()
+        if self._closing is not None:  # a port cannot be opened again before it is closed
+            await self._closing
+        self._wanted, self._options = port, options
+        source = open_midi_source(port, options, wait=True)
+        source.on_status = lambda state, name, s=source: self._status(s, state, name)
+        self._source, self._state = source, ("waiting", port)
+        try:
+            await _off_loop(source.start, lambda ev, s=source: self._hear(s, ev), self._loop)
+        except Exception:
+            self._source = None
+            raise
+        await asyncio.sleep(0)  # what start() had to say about the port arrives first
+        if source.connected:
+            self._status(source, "connected", self.port_name)
+
+    def _close(self) -> None:
+        """Lets go of the port, in a thread: it is closed even if the loop is just stopping."""
+        source, self._source = self._source, None
+        if source is not None and threads_available():
+            self._closing = asyncio.get_running_loop().run_in_executor(None, source.stop)
+        elif source is not None:
+            source.stop()
+
+    def _close_if_unused(self) -> None:
+        if not self._listeners and not self._joining:
+            self._close()
+
+    def _leave(self, sub: HubSource) -> None:
+        def leave() -> None:
+            if sub in self._listeners:
+                self._listeners.remove(sub)
+                self._close_if_unused()
+        try:
+            here = asyncio.get_running_loop()
+        except RuntimeError:
+            here = None
+        if here is self._loop:
+            leave()
+            return
+        try:
+            self._loop.call_soon_threadsafe(leave)
+        except RuntimeError:  # the loop has closed, and the port with it
+            pass
+
+    def _hear(self, source: NoteSource, ev: NoteEvent) -> None:
+        if source is self._source:
+            for sub in tuple(self._listeners):
+                try:
+                    sub._hear(ev)
+                except Exception:  # one listener's trouble must not silence the others
+                    log.exception("a MIDI listener failed")
+
+    def _status(self, source: NoteSource, state: str, port: str | None) -> None:
+        if source is not self._source or (state, port) == self._state:
+            return
+        self._state = (state, port)
+        for sub in tuple(self._listeners):
+            if sub.on_status is not None:
+                sub.on_status(state, port)
+
+
+async def _off_loop(fn: Callable, *args) -> None:
+    """Opening and closing a port can block; Pyodide has no threads (and does not block)."""
+    if threads_available():
+        await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+    else:
+        fn(*args)

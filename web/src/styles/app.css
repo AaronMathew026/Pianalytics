@@ -292,7 +292,7 @@ code {
   width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  padding: 32px 32px 64px;
+  padding: 8px 32px 64px;
 }
 .page.narrow {
   max-width: 880px;
@@ -2181,7 +2181,7 @@ table.plain .num {
 }
 .settings-nav {
   position: sticky;
-  top: 32px;
+  top: 72px;
   display: grid;
   gap: 2px;
 }
@@ -2315,7 +2315,7 @@ table.plain .num {
     bottom: calc(80px + env(safe-area-inset-bottom));
   }
   .page {
-    padding: 20px 16px 32px;
+    padding: 8px 16px 32px;
   }
   .settings {
     grid-template-columns: minmax(0, 1fr);
@@ -3032,5 +3032,250 @@ input[type='color'] {
   }
   .studio-top + .player-tools > * {
     flex: none;
+  }
+}
+
+/* the top of every screen: the piano, and the button that mutes it -------------------------------------------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  height: 60px;
+  padding: 0 32px;
+  background: var(--bg);
+}
+.topbar .brand {
+  display: none;
+  margin-right: auto;
+  padding: 0;
+}
+.piano-sound {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  height: var(--row);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--t-sm);
+  overflow: hidden;
+}
+.piano-sound:has(button:focus-visible) {
+  box-shadow: var(--focus);
+}
+.piano-sound-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 0 12px;
+  border-right: 1px solid var(--line);
+}
+.piano-sound button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.piano-sound button:hover {
+  background: var(--raised);
+}
+.piano-sound button:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.piano-sound.muted-now button {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.piano-sound-fix {
+  height: var(--row) !important;
+  flex: none;
+  color: var(--bad);
+}
+@media (max-width: 860px) {
+  .topbar {
+    padding: 0 16px;
+  }
+  .topbar .brand {
+    display: flex;
+  }
+}
+@media (max-width: 1000px) {
+  .studio-top .piano-sound button > span {
+    display: none; /* the colour and the crossed-out sign say it */
+  }
+}
+@media (max-width: 640px) {
+  .studio-top .piano-sound-name {
+    display: none;
+  }
+  /* where the header is two rows, beside the title */
+  .studio-top:has(.input-picker, .segmented) .piano-sound {
+    order: 2;
+  }
+  .studio-top:has(.input-picker, .segmented) .studio-title {
+    flex: 1 1 calc(100% - 72px);
+  }
+}
+
+/* tablets ------------------------------------------------------------------------------------------------------- */
+@media (pointer: coarse) {
+  .btn .kbd {
+    display: none; /* no Enter or Space to press */
+  }
+}
+@media (pointer: coarse) and (min-width: 641px) {
+  .tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .segmented button {
+    height: 44px;
+  }
+  .settings-nav button {
+    height: 44px;
+  }
+  .step-list a,
+  .step-list button {
+    min-height: 48px;
+    align-items: center;
+  }
+  .lesson-keys {
+    height: 26px;
+  }
+  .lesson-keys button {
+    position: relative;
+  }
+  .lesson-keys button::after {
+    content: ''; /* drawn small, but a finger finds it */
+    position: absolute;
+    inset: -10px 0 -8px;
+  }
+  .playbar {
+    min-height: 60px;
+    gap: 12px;
+  }
+  .playbar .scrub {
+    height: 44px;
+  }
+  .piece-info h2 a {
+    display: inline-block;
+    padding: 8px 0;
+    margin: -8px 0;
+  }
+  .badge:is(button),
+  .input.small,
+  .topbar .brand {
+    height: 44px;
+  }
+  .badge:is(button) {
+    padding: 0 16px;
+  }
+  .swatches {
+    gap: 12px;
+  }
+  .swatch {
+    width: 36px;
+    height: 36px;
+  }
+}
+@media (pointer: coarse) and (min-width: 641px) and (min-height: 561px) {
+  .piano {
+    height: clamp(170px, 25vh, 280px);
+  }
+  .studio-top {
+    min-height: 68px;
+  }
+  .sc-body .step-list {
+    columns: 2;
+    column-gap: 32px;
+  }
+  .sc-body .step-list > li {
+    break-inside: avoid;
+  }
+}
+/* lying down: a rail of icons leaves the width to the music */
+@media (pointer: coarse) and (min-width: 861px) and (max-width: 1400px) {
+  .shell:not(.immersive) {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  .sidebar {
+    align-items: stretch;
+    padding: 16px 8px 8px;
+    overflow-y: auto;
+  }
+  .sidebar .brand {
+    justify-content: center;
+    padding: 4px 0 16px;
+    font-size: 0;
+    gap: 0;
+  }
+  .sidebar .brand svg {
+    width: 28px;
+    height: 28px;
+  }
+  .sidebar .nav {
+    gap: 4px;
+  }
+  .sidebar .nav a,
+  .sidebar .person {
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    height: 64px;
+    padding: 0 4px;
+    font-size: var(--t-xs);
+  }
+  .sidebar .person > .grow {
+    display: none;
+  }
+  .topbar {
+    padding: 0 24px;
+  }
+  .page {
+    padding: 0 24px 48px;
+  }
+  .settings {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+/* standing up: two columns wherever one would leave half the screen empty */
+@media (min-width: 700px) and (max-width: 1000px) and (min-height: 700px) {
+  .grid.main-side > .grid:last-child:not(:only-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .hero {
+    min-height: 400px;
+  }
+  .lesson-intro > .info {
+    columns: 2;
+    column-gap: 40px;
+  }
+  .lesson-intro > .info > * {
+    break-inside: avoid;
+  }
+  .lesson-intro > .info > h3 {
+    break-after: avoid;
+  }
+  .lesson-intro > .info > .step-list {
+    break-inside: auto;
   }
 }

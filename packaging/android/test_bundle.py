@@ -58,6 +58,18 @@ MIDI = """() => new Promise((resolve) => {
   setTimeout(() => resolve({inputs, timeout: true}), 10000); })"""
 
 
+# the shell as the page finds it when it opens: it gives the page's audio thread a port, as MidiBridge.kt does
+SHELL = """window.__sent = []; window.PianalyticsAndroid = {
+  midiInputs: () => JSON.stringify(['Stand-in Piano']), openMidi: () => '', closeMidi: () => {},
+  connectLive: () => { const { port1, port2 } = new MessageChannel(); window.__shellPort = port1;
+    port1.onmessage = (e) => { window.__answer = e.data; }; window.postMessage('pianalytics-midi', '*', [port2]); port1.postMessage('ping'); } };
+const Node = window.AudioWorkletNode;
+window.AudioWorkletNode = class extends Node { constructor(...a) { super(...a); window.__piano = this; } };
+window.__heard = () => new Promise((resolve) => { const f = (e) => { if (e.data.type !== 'stats') return;
+  window.__piano.port.removeEventListener('message', f); resolve(e.data.stats.live.started); };
+  window.__piano.port.addEventListener('message', f); window.__piano.port.postMessage({ type: 'stats' }); });"""
+
+
 def check(ok: bool, what: str) -> None:
     print(("  ok    " if ok else "  FAIL  ") + what, flush=True)
     if not ok:
@@ -113,6 +125,23 @@ def main() -> None:
         m = page.evaluate(MIDI)
         check(m.get("inputs") == [["on", 64, 90], ["off", 64, 0]] and m.get("opened") == "Stand-in Piano",
               "USB MIDI: notes from the Android shell reach the server")
+
+        # the piano is heard on whatever screen is open: through the page, and by the port to its audio thread
+        live = browser.new_page()
+        live.on("pageerror", lambda e: errors.append(f"page error: {e}"))
+        live.add_init_script(SHELL)
+        live.goto(base + "/#/")
+        live.wait_for_selector("#pianalytics-boot", state="detached", timeout=120000)
+        live.wait_for_function("() => window.__answer === 'pong'", timeout=20000)
+        live.wait_for_function("() => document.querySelector('.piano-sound-name')?.textContent.includes('Stand-in Piano')", timeout=20000)
+        live.wait_for_timeout(1500)  # the first samples
+        live.evaluate("() => { __pianalyticsMidi(0x90, 60, 90, false); __pianalyticsMidi(0x80, 60, 0, false); }")
+        live.wait_for_timeout(100)
+        through_page = live.evaluate("__heard()")
+        live.evaluate("() => { __shellPort.postMessage('144,62,90'); __pianalyticsMidi(0x90, 62, 90, true); }")
+        live.wait_for_timeout(100)
+        check((through_page, live.evaluate("__heard()")) == (1, 2), "the piano is heard on every screen, each note once, also by the direct port")
+        live.close()
 
         # a picture for the profile: the page can only load it through fetch(), so it is shown from a blob
         page.evaluate("""async () => { const c = document.createElement('canvas'); c.width = c.height = 32; c.getContext('2d').fillRect(0, 0, 32, 32);

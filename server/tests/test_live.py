@@ -252,7 +252,11 @@ def test_ws_listen_forwards_raw_notes_and_yields_the_port_to_a_take(client_and_p
         assert ws.receive_json()["type"] == "listening"
         ws.send_json({"type": "unlisten"})
         ws.send_json({"type": "ping", "client": 1})
-        assert ws.receive_json()["type"] == "pong" and FakePort.opened[-1].closed
+        assert ws.receive_json()["type"] == "pong"
+        end = time.monotonic() + 3  # with nobody listening the port is closed, a moment later
+        while not FakePort.opened[-1].closed and time.monotonic() < end:
+            time.sleep(0.01)
+        assert FakePort.opened[-1].closed
 
 
 def test_ws_listen_without_a_piano(client_and_piece, monkeypatch):

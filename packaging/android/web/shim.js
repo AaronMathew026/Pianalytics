@@ -7,7 +7,9 @@
  *
  * The database lives in /data, kept in IndexedDB: it is saved after every change and when the app goes to
  * the background. USB MIDI comes from the Android shell (window.PianalyticsAndroid), which calls
- * window.__pianalyticsMidi(status, data1, data2) for each message.
+ * window.__pianalyticsMidi(status, data1, data2, heard) for each message. The sound comes first: the page's audio
+ * thread gets the note (window.__pianalyticsLive, see web/src/audio/live.ts) before Python does, unless the shell has
+ * already sent it there itself (heard).
  */
 (function () {
   'use strict';
@@ -87,7 +89,8 @@
     py = pyodide.pyimport('pianalytics.embedded');
     py.boot('/data');
     await syncfs(false);
-    window.__pianalyticsMidi = function (status, data1, data2) {
+    window.__pianalyticsMidi = function (status, data1, data2, heard) {
+      if (!heard && window.__pianalyticsLive) window.__pianalyticsLive(status, data1, data2);
       py.midi_message(status, data1, data2);
     };
     console.info('Pianalytics: Python ready in ' + Math.round(performance.now() - started) + ' ms');

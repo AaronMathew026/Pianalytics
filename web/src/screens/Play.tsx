@@ -2,6 +2,7 @@
 // metronome, a loop that can speed up as it goes round, and replays of your own takes.
 import { ArrowDownNarrowWide, Minus, Plus, Repeat, SlidersHorizontal, Timer, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PianoSound } from '../PianoSound';
 import { api, type TakeRecord } from '../api';
 import type { TimedNote } from '../audio/scheduler';
 import { fmtPercent, fmtRelativeDay } from '../format';
@@ -234,6 +235,7 @@ function Player({ course, takeId, sectionId }: { course: Course; takeId?: string
         <a className="btn" href={learnHref(piece.id, section?.id)}>
           Learn
         </a>
+        <PianoSound compact />
       </header>
       <div className="studio-main">
         <section className="stage-panel" aria-label={look === 'sheet' ? 'Sheet music' : 'Falling notes'}>

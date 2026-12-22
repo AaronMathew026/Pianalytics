@@ -43,7 +43,7 @@ class AudioSettings(_Strict):
     volume: float = Field(0.8, ge=0.0, le=1.0)
     reverb: float = Field(0.2, ge=0.0, le=1.0)
     play_target: bool = Field(True, description="Sound the piece in Watch, demos and replays.")
-    play_input: bool = Field(False, description="Sound your own notes (for the virtual keyboard or a silent piano).")
+    play_input: bool = Field(False, description="No longer used (see MidiSettings.muted); devices on 3.0 still send it.")
 
 
 class MidiSettings(_Strict):
@@ -53,6 +53,9 @@ class MidiSettings(_Strict):
     min_velocity: int = Field(1, ge=1, le=40, description="Softer touches are ignored.")
     debounce_ms: float = Field(30.0, ge=0.0, le=80.0, description="A second strike of a key this soon is key bounce.")
     follow: bool = Field(True, description="Matching drifts with the player and lets chords be rolled.")
+    muted: bool = Field(False, description="Your own playing is not sounded by the app.")
+    volume: float = Field(0.8, ge=0.0, le=1.0, description="How loud the app sounds your own playing.")
+    buffer: Literal["short", "steady"] = Field("short", description="The sound buffer: the shortest delay, or no crackling on a slow computer.")
 
 
 class UpdateSettings(_Strict):

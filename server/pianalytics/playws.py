@@ -1,4 +1,13 @@
-"""WebSocket play loop: ``/ws/play``.
+"""WebSocket play loop: ``/ws/play``, and the sound of the piano: ``/ws/midi``.
+
+``/ws/midi`` is open for as long as the app is. The page hands its notes straight to the audio thread.
+
+Server -> client:
+    [status, data1, data2]   (a note on 144, a note off 128 or the sustain pedal 176, as in MIDI)
+    {"state": "connected" | "disconnected" | "waiting" | "busy", "port"}
+Client -> server: anything: the MIDI settings changed, read them again.
+
+``/ws/play``:
 
 Client -> server (JSON):
     {"type": "start", "piece_id", "first_bar", "last_bar", "tempo_percent", "hands",
@@ -24,11 +33,11 @@ Server -> client:
     {"type": "listening", "source", "port"?}
     {"type": "input", "kind": "on" | "off", "pitch", "velocity"}   (while listening)
     {"type": "pedal", "down": bool}   (the sustain pedal, in a take or while listening)
-    {"type": "midi", "state": "connected" | "disconnected" | "waiting", "port"?}   (a take pauses on "disconnected")
+    {"type": "midi", "state": "connected" | "disconnected" | "waiting" | "busy", "port"?}   (a take pauses on "disconnected")
     {"type": "error", "message", "context"?: "listen"}
 
-Listening and a take never hold the MIDI port at the same time: starting a take closes the listener, and the
-client asks to listen again when it goes back to a note-by-note step.
+The sound, listening and a take share the MIDI port through one :class:`~pianalytics.inputs.MidiHub`. Starting a take
+still ends the listening, and the client asks to listen again when it goes back to a note-by-note step.
 
 Nothing in the event path blocks: input threads hand events to the loop, scoring is microseconds, sends
 go through a queue drained by one sender task, and file I/O (saving the take, progress) runs in a worker
@@ -46,7 +55,7 @@ from collections.abc import Callable
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from .inputs import MAX_AGE_MS, MidiOptions, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs, open_midi_source
+from .inputs import MAX_AGE_MS, MidiHub, MidiOptions, NoteEvent, NoteSource, ReplaySource, VirtualSource, list_midi_inputs
 from .score import Score
 from .aligner import AlignerConfig
 from .live import LiveSession
@@ -74,6 +83,49 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
     @app.get("/api/midi/ports")
     async def midi_ports():
         return await run_in_threadpool(list_midi_inputs)
+
+    hub = app.state.midi = MidiHub()
+
+    async def midi_settings() -> tuple[str | None, MidiOptions]:
+        m = (await run_in_threadpool(settings)).midi
+        return m.input_port, MidiOptions(m.latency_ms, m.min_velocity, m.debounce_ms)
+
+    @app.websocket("/ws/midi")
+    async def sound(ws: WebSocket):
+        await ws.accept()
+        out: asyncio.Queue = asyncio.Queue()
+
+        def note(ev: NoteEvent) -> None:
+            out.put_nowait("[176,64,%d]" % ev.velocity if ev.kind == "pedal" else
+                           "[%d,%d,%d]" % (144 if ev.kind == "on" else 128, ev.pitch, ev.velocity))
+
+        def status(state: str, port: str | None) -> None:
+            out.put_nowait(json.dumps({"state": state, "port": port}))
+
+        async def sender() -> None:
+            try:
+                while True:
+                    await ws.send_text(await out.get())
+            except (WebSocketDisconnect, RuntimeError):  # the page has gone; the loop below hears of it too
+                pass
+
+        send_task = asyncio.create_task(sender())
+        source = None
+        try:
+            port, options = await midi_settings()
+            source = await hub.listen(port, options, note, status)
+            status("connected" if source.connected else "busy" if hub.busy else "waiting", source.port_name)
+            while True:
+                await ws.receive_text()
+                await hub.configure(*await midi_settings())
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        except Exception:
+            log.exception("the piano cannot be listened to")
+        finally:
+            send_task.cancel()
+            if source is not None:
+                source.stop()
 
     @app.websocket("/ws/play")
     async def play(ws: WebSocket):
@@ -161,11 +213,9 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
                 cur["meta"]["paused"] = True
                 put(msg)
 
-        async def midi_source(req: dict, wait: bool) -> NoteSource:
-            m = (await run_in_threadpool(settings)).midi
-            src = open_midi_source(req.get("port") or None, MidiOptions(m.latency_ms, m.min_velocity, m.debounce_ms), wait)
-            src.on_status = midi_status
-            return src
+        async def midi_source(req: dict, to: Callable[[NoteEvent], None], wait: bool) -> NoteSource:
+            port, options = await midi_settings()
+            return await hub.listen(req.get("port") or port, options, to, midi_status, wait)
 
         def listen_sink(ev: NoteEvent) -> None:
             if ev.kind == "pedal":
@@ -187,14 +237,15 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             if kind != "midi":  # the virtual keyboard is read in the browser itself
                 out.put_nowait({"type": "listening", "source": "virtual"})
                 return
-            source = await midi_source(req, wait=True)
             try:
-                await run_in_threadpool(source.start, listen_sink, loop)
+                source = await midi_source(req, listen_sink, wait=True)
             except Exception as exc:  # e.g. no MIDI device, or the port is busy
                 out.put_nowait({"type": "error", "message": f"could not open the MIDI input: {exc}", "context": "listen"})
                 return
             cur["listener"] = source
-            out.put_nowait({"type": "listening", "source": "midi", "port": source.port_name})
+            out.put_nowait({"type": "listening", "source": "midi", "port": source.port_name if source.connected else None})
+            if not source.connected:
+                midi_status("busy" if hub.busy else "waiting", source.port_name)
 
         async def start_take(req: dict) -> None:
             await stop_listen()  # one owner of the MIDI port at a time
@@ -220,21 +271,24 @@ def register_play_socket(app: FastAPI, scores: Callable[[str], Score], finish_ta
             kind = req.get("source", "virtual")
             delay = {"simulator": 0.0, "midi": prefs.midi.latency_ms}.get(kind, MAX_AGE_MS) / 1000.0
             session = LiveSession(score, passage, AlignerConfig.live(th["good_ms"], th["outer_ms"], prefs.midi.follow), delay)
-            source: NoteSource
+            source: NoteSource | None
             if kind == "simulator":
                 profile = PerformerProfile.perfect() if req.get("profile") == "perfect" else PerformerProfile.learner(seed=int(req.get("seed", 0)))
                 notes = simulate_performance(passage.timed_notes(score), profile)
                 t0 = time.perf_counter() + 0.05  # leave the started message time to arrive
                 source = ReplaySource(notes, t0)
             elif kind == "midi":
-                source = await midi_source(req, wait=False)
+                source = None
                 t0 = None
             else:
                 kind = "virtual"
                 source = VirtualSource()
                 t0 = None
             try:
-                await run_in_threadpool(source.start, sink, loop)
+                if source is None:
+                    source = await midi_source(req, sink, wait=False)
+                else:
+                    await run_in_threadpool(source.start, sink, loop)
             except Exception as exc:  # e.g. no MIDI device
                 put({"type": "error", "message": f"could not start {kind} input: {exc}"})
                 return

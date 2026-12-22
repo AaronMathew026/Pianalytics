@@ -8,6 +8,7 @@
   --left: #6f9fd8;
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   --text-scale: 1;
+  --fit: 1; /* a tablet on the music stand is read from further away */
 
   --font-display: 'Cormorant Garamond', 'Garamond', 'Georgia', serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -112,6 +113,12 @@
   }
 }
 
+@media (pointer: coarse) and (min-width: 641px) and (min-height: 561px) {
+  :root {
+    --fit: 1.07;
+  }
+}
+
 [data-density='compact'] {
   --row: 34px;
   --pad: 16px;
@@ -123,11 +130,11 @@
 }
 
 :root {
-  --t-xs: calc(12px * var(--text-scale));
-  --t-sm: calc(13px * var(--text-scale));
-  --t-md: calc(15px * var(--text-scale));
-  --t-lg: calc(17px * var(--text-scale));
-  --t-xl: calc(22px * var(--text-scale));
-  --t-2xl: calc(30px * var(--text-scale));
-  --t-3xl: calc(40px * var(--text-scale));
+  --t-xs: calc(12px * var(--text-scale) * var(--fit));
+  --t-sm: calc(13px * var(--text-scale) * var(--fit));
+  --t-md: calc(15px * var(--text-scale) * var(--fit));
+  --t-lg: calc(17px * var(--text-scale) * var(--fit));
+  --t-xl: calc(22px * var(--text-scale) * var(--fit));
+  --t-2xl: calc(30px * var(--text-scale) * var(--fit));
+  --t-3xl: calc(40px * var(--text-scale) * var(--fit));
 }

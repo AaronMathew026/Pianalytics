@@ -4,6 +4,7 @@
 // tempo on their own (a bar that went wrong, a step of today's session).
 import { ArrowRight, Check, ChevronLeft, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PianoSound } from '../PianoSound';
 import { api, type GuideSection, type LessonPrefs, type LessonState, type SectionProgress } from '../api';
 import { describePrefs } from '../course/PathPicker';
 import { ModeDialog } from '../course/ModeDialog';
@@ -120,17 +121,16 @@ function Lesson({ course, sectionId, startStep, drill }: { course: Course; secti
   // the inputs all end up in the current step's sink
   useEffect(() => {
     if (!gear) return;
-    const { keys, socket, transport } = gear;
+    const { keys, socket } = gear;
     keys.enabled = source === 'virtual';
     keys.onNote = (k, p, v) => sink.current?.(k, p, v);
     const h = socket.handlers;
     h.input = (k, p, v) => sink.current?.(k, p, v);
-    h.pedal = (down) => settings.audio.play_input && transport.piano?.pedal(down);
     h.midi = (state, p) => setMidi({ state, port: p });
     h.listening = (src, p) => src === 'midi' && p && setMidi({ state: 'connected', port: p });
     h.error = (message, context) => (context === 'listen' || context === 'connection') && setMidi({ state: 'error', message });
     h.closed = () => source === 'midi' && setMidi({ state: 'error', message: 'Pianalytics stopped answering. Trying again' });
-  }, [gear, source, settings.audio.play_input]);
+  }, [gear, source]);
 
   // on the USB piano the server listens to the port and forwards every note, except in a take, which has the port
   useEffect(() => {
@@ -169,16 +169,18 @@ function Lesson({ course, sectionId, startStep, drill }: { course: Course; secti
     };
   }, [gear, source]);
 
+  // the keys on screen, the computer keyboard and the simulated pianist; the USB piano is always heard (audio/live.ts)
   const sound = useCallback<NoteSink>(
     (kind, pitch, velocity) => {
       const piano = gear?.transport.piano;
       if (!piano) return;
+      if (source === 'virtual') return piano.ownNote(kind, pitch, velocity);
       if (kind === 'on') {
         void piano.resume();
         piano.noteOn(pitch, velocity);
       } else piano.noteOff(pitch);
     },
-    [gear],
+    [gear, source],
   );
 
   // where the learner is, saved as they go; steps finished meanwhile go in the same request
@@ -286,6 +288,7 @@ function Lesson({ course, sectionId, startStep, drill }: { course: Course; secti
             if (s === 'midi' && source === 'midi') gear?.socket.listen('midi', p);
           }}
         />
+        <PianoSound compact />
         {!drill && (
           <button type="button" className="btn ghost icon" onClick={() => setModeOpen(true)} disabled={busy} title="How you learn this section" aria-label="How you learn this section">
             <SlidersHorizontal />
@@ -438,7 +441,7 @@ function IntroStage({ ctx, steps, onStart }: { ctx: Ctx; steps: Step[]; onStart:
   useEffect(() => {
     ctx.keys.fitTo(view.notes.map((n) => n.pitch));
     ctx.setSink((kind, pitch, velocity) => {
-      if (ctx.source !== 'midi' || ctx.settings.audio.play_input) ctx.sound(kind, pitch, velocity);
+      if (ctx.source !== 'midi') ctx.sound(kind, pitch, velocity);
       if (kind === 'on') transport.stage.pressed.set(pitch, { verdict: 'pending', hand: 'R' });
       else transport.stage.pressed.delete(pitch);
     });

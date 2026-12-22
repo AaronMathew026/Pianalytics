@@ -1,6 +1,23 @@
 Pianalytics {VERSION}: a piano teacher for the computer or phone next to your digital piano. Pick a starter piece or
 bring a MIDI file, learn it a section at a time, and get scored takes from your USB MIDI piano.
 
+## New in 3.1
+
+**Your piano, always heard.** While Pianalytics is open, what you play on a connected piano sounds through the app on
+every screen, also during takes.
+
+- **A mute button at the top** of every screen (or the M key). It silences your own playing, not the pieces, and is
+  remembered on each device.
+- **Less delay from key to sound.** Notes now go straight to the audio thread, the app asks for the shortest sound
+  buffer, and the piano recordings start at the hammer. If the sound crackles, choose **Steady** in Settings > Sound
+  and open the app again. Bluetooth headphones and speakers add a delay of their own.
+- Your piano and the pieces each have their own volume, and pausing a piece no longer cuts off notes you hold.
+- If another program is using the piano, the app says so and connects when it is free. On Windows usually only one
+  program can use a piano at a time.
+
+**Made for tablets.** A slim icon bar in landscape, columns that use the full width in portrait, larger buttons and
+lesson keys, and slightly larger text.
+
 ## New in 3.0
 
 **A new interface.** Every screen is redrawn: one calm look, clear next steps, smooth motion, and a layout that
@@ -42,8 +59,8 @@ public service, and that server program is not published yet. Without an account
 your user only (no administrator rights) and adds Pianalytics to the Start menu. Windows SmartScreen may say
 "Windows protected your PC", because the installer is not code-signed: choose **More info**, then **Run
 anyway**. Your pieces and progress are kept in `%LOCALAPPDATA%\Pianalytics`. The app opens in its own
-window using Microsoft Edge, which every Windows 10 and 11 PC has. Pianalytics 2.3.1 updates itself; install over
-older versions by hand.
+window using Microsoft Edge, which every Windows 10 and 11 PC has. Pianalytics 2.3.1 and later update themselves; install
+over older versions by hand.
 `Pianalytics-{VERSION}-windows-x64-portable.zip` is the same app without an installer: unzip it and run
 `Pianalytics.exe`.
 
@@ -64,10 +81,11 @@ server. A USB MIDI piano connects with a USB OTG cable or adapter.
 
 ## Known limits of this release
 
-- **It has not been tried with a real piano yet.** Note detection is tested with simulated MIDI messages.
+- **It has not been tried with a real piano yet.** Note detection and the piano's sound are tested with simulated
+  MIDI messages, and the delay has not been measured on real hardware.
 - The Android app's page was tested in Chromium, but the app has not been run on a phone, tablet or emulator.
-- The Windows installer was built and smoke-tested (install, start, update in place, uninstall) on a GitHub
-  Windows runner, not on a person's PC.
+- This version's Windows installer was built and smoke-tested (install, start, update in place, uninstall) on a
+  GitHub Windows runner only.
 - Sheet music is worked out from the MIDI file. It is not the printed score, and pieces played freely, without a
   steady beat, are shown as falling notes only.
 - The installer and the APK are not signed by a recognised publisher, so Windows and Android warn before

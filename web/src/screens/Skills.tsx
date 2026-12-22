@@ -1,6 +1,7 @@
 // Practice away from a piece: free play, sight reading, ear training, and scales, chords and arpeggios.
 import { Circle, Ear, Eye, Music4, Piano as PianoIcon, Play, Square, X, type LucideIcon } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { PianoSound } from '../PianoSound';
 import { api, type DrillKind, type DrillResult } from '../api';
 import { fmtDuration, fmtPercent, fmtRelativeDay, noteName, plural } from '../format';
 import { syncNow } from '../cloud';
@@ -84,27 +85,15 @@ export function Studio({ title, sub, keys, options, children, piano, onExit }: {
           <h1 className="lesson-name">{title}</h1>
           <small>{sub}</small>
         </div>
-        <span className="small muted row status-audio">
-          {s?.state === 'error' ? (
-            <>
-              No sound: {s.error}
-              <button type="button" className="btn ghost small" onClick={() => void keys.sound?.load()}>
-                Try again
-              </button>
-            </>
-          ) : s?.state === 'loading' ? (
-            `Loading the piano sound, ${Math.round((100 * s.loaded) / Math.max(1, s.total))}%`
-          ) : keys.port ? (
-            <>
-              <span className="dot live" /> {keys.port}
-            </>
-          ) : null}
-        </span>
+        {s?.state === 'loading' && (
+          <span className="small muted row status-audio">Loading the piano sound, {Math.round((100 * s.loaded) / Math.max(1, s.total))}%</span>
+        )}
         {session && (
           <button type="button" className="btn" onClick={nextInSession}>
             Next in the session
           </button>
         )}
+        <PianoSound />
       </header>
       {options && <div className="player-tools">{options}</div>}
       <div className="drill">{children}</div>

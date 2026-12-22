@@ -22,7 +22,7 @@ export type NoteSink = (kind: 'on' | 'off', pitch: number, velocity: number) => 
 export type StepResult = { kind: 'notes'; wrong: number; clean: number; total: number } | { kind: 'time'; result: TakeResult; passed: boolean; tempo: number; hands: Hands };
 
 export interface MidiState {
-  state: 'off' | 'waiting' | 'connected' | 'disconnected' | 'error';
+  state: 'off' | 'waiting' | 'connected' | 'disconnected' | 'busy' | 'error';
   port?: string;
   message?: string;
 }
@@ -206,6 +206,8 @@ export function midiText(m: MidiState): string {
       return 'Waiting for your piano: switch it on and plug it in';
     case 'disconnected':
       return 'The piano was unplugged';
+    case 'busy':
+      return 'Another program is using the piano: close it to play here';
     case 'error':
       return m.message ?? 'The piano could not be opened';
     default:
@@ -221,7 +223,7 @@ export function InputPicker({ source, port, midi, disabled, onChange }: { source
   }, [source, midi.state]);
   const Icon = SOURCE_ICON[source];
   const live = source === 'midi' && midi.state === 'connected';
-  const bad = source === 'midi' && ['waiting', 'disconnected', 'error'].includes(midi.state);
+  const bad = source === 'midi' && ['waiting', 'disconnected', 'busy', 'error'].includes(midi.state);
   return (
     <div className="input-picker" title={disabled ? 'Stop the take to change the input' : source === 'midi' ? midiText(midi) : undefined}>
       <Icon aria-hidden="true" className={live ? 'good-text' : bad ? 'bad-text' : 'muted'} />

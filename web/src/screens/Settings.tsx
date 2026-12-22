@@ -388,7 +388,15 @@ function Calibrate({ onDone }: { onDone: () => void }) {
 }
 
 function Sounds({ s }: { s: Settings }) {
-  const a = s.audio;
+  const a = s.audio, m = s.midi;
+  const [delay, setDelay] = useState(0);
+  useEffect(() => {
+    let gone = false;
+    const read = () => void getPiano().then((p) => !gone && setDelay(p.ctx.state === 'running' ? p.outputDelay : 0), () => undefined);
+    read();
+    const t = window.setInterval(read, 2000);
+    return () => ((gone = true), window.clearInterval(t));
+  }, []);
   const set = (x: Partial<Settings['audio']>) => updateSettings({ audio: x });
   const test = () =>
     void attempt(async () => {
@@ -402,7 +410,9 @@ function Sounds({ s }: { s: Settings }) {
   return (
     <>
       <h2>Sound</h2>
-      <Slider title="Volume" value={a.volume} min={0} max={1} step={0.01} show={`${Math.round(a.volume * 100)}%`} onChange={(volume) => set({ volume })} />
+      <Slider title="My piano" note="What you play, heard on every screen" value={m.volume} min={0} max={1} step={0.01} show={m.muted ? 'Muted' : `${Math.round(m.volume * 100)}%`} onChange={(volume) => updateSettings({ midi: { volume, muted: false } })} />
+      <Toggle title="Mute my piano" note={`The same as the button at the top of the screen${TOUCH ? '' : ', or the M key'}`} value={m.muted} onChange={(muted) => updateSettings({ midi: { muted } })} />
+      <Slider title="Pieces" note="Demos, replays and the piece itself" value={a.volume} min={0} max={1} step={0.01} show={`${Math.round(a.volume * 100)}%`} onChange={(volume) => set({ volume })} />
       <Slider title="Room" note="How much the room rings" value={a.reverb} min={0} max={1} step={0.01} show={`${Math.round(a.reverb * 100)}%`} onChange={(reverb) => set({ reverb })} />
       <Row title="Try it">
         <button type="button" className="btn" onClick={test}>
@@ -410,7 +420,17 @@ function Sounds({ s }: { s: Settings }) {
         </button>
       </Row>
       <Toggle title="Play the piece" note="When you listen, and in replays" value={a.play_target} onChange={(play_target) => set({ play_target })} />
-      <Toggle title="Sound my piano through the app" note="For a piano with its own sound turned off" value={a.play_input} onChange={(play_input) => set({ play_input })} />
+      <Row title="Delay from key to sound" note={`Choose Steady if the sound crackles. A change counts from the next time you open the app.${delay ? ` The sound device now adds about ${Math.round(delay)} ms${delay > 70 ? ': wireless headphones and speakers are slow, a cable is much faster' : ''}.` : ''}`}>
+        <Segmented
+          label="Delay from key to sound"
+          value={m.buffer}
+          onChange={(buffer) => updateSettings({ midi: { buffer } })}
+          options={[
+            { value: 'short', label: 'Shortest' },
+            { value: 'steady', label: 'Steady' },
+          ]}
+        />
+      </Row>
     </>
   );
 }

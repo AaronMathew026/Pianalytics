@@ -1,9 +1,11 @@
 import { ChartNoAxesColumn, House, LibraryBig, Piano, Settings as Gear, UsersRound, type LucideIcon } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef } from 'react';
+import { startLive } from './audio/live';
 import { useCloud, useCloudSync } from './cloud';
 import { AddFilesHost } from './course/AddFiles';
 import { ErrorBoundary } from './ErrorBoundary';
 import { plural } from './format';
+import { PianoSound } from './PianoSound';
 import { imageUrl, refreshProfile, useProfile } from './me';
 import { loadSettings } from './prefs';
 import { placeScroll, useRoute, type Route } from './router';
@@ -51,6 +53,7 @@ export function App() {
   const session = useSession();
   const main = useRef<HTMLElement>(null);
   useCloudSync();
+  useEffect(startLive, []);
   useEffect(() => {
     let t = 0, wait = 1000;
     const load = () => void loadSettings().catch(() => (t = window.setTimeout(load, (wait = Math.min(15_000, wait * 2)))));
@@ -115,6 +118,15 @@ export function App() {
         </aside>
       )}
       <main ref={main} tabIndex={-1} style={{ outline: 'none', boxShadow: 'none', minWidth: 0, height: full ? '100%' : undefined }}>
+        {!full && (
+          <header className="topbar">
+            <a className="brand" href="#/">
+              <Mark />
+              Pianalytics
+            </a>
+            <PianoSound />
+          </header>
+        )}
         {!full && <UpdateBanner />}
         <ErrorBoundary key={place}>
         <Suspense fallback={<Loading />}>

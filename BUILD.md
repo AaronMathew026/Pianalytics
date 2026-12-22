@@ -73,8 +73,8 @@ Results for the final commit of this build:
 
 | Suite | Platform | Result |
 |---|---|---|
-| pytest, 278 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | all passed on both, except one that is only for Windows and is skipped here |
-| vitest, 60 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
+| pytest, 285 tests | Linux, Python 3.11; and Python 3.14 with the FastAPI, Starlette and pydantic versions the Android app ships | all passed on both, except one that is only for Windows and is skipped here |
+| vitest, 65 tests; `tsc -b`; `vite build` | Linux, Node 24 | all passed |
 
 `server/tests/conftest.py` turns Claude Code off for every test (`PIANALYTICS_CLAUDE=0`); the Claude tests use a
 fake runner. The test suite never calls the real CLI and costs nothing.
@@ -197,7 +197,7 @@ Set `PIANALYTICS_CLAUDE=0` to turn the integration off, or choose cheaper models
 
 ## The installable apps
 
-A version tag (`git tag v3.0.0 && git push origin v3.0.0`, matching `version` in `server/pyproject.toml`) runs
+A version tag (`git tag v3.1.0 && git push origin v3.1.0`, matching `version` in `server/pyproject.toml`) runs
 `.github/workflows/release.yml`, which tests, builds both apps and publishes them as a GitHub release with
 `SHA256SUMS.txt`. Running the workflow by hand builds the files as artifacts without a release.
 
@@ -226,7 +226,7 @@ cd web && npm ci && npm run build && cd ..
 pip install "./server[midi]" "pyinstaller==6.*"
 python packaging/version.py --win-resource      # Windows only: the exe's version resource
 pyinstaller packaging/windows/pianalytics.spec --noconfirm   # -> dist/Pianalytics
-iscc /DAppVersion=3.0.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-3.0.0-windows-x64-setup.exe
+iscc /DAppVersion=3.1.0 packaging\windows\pianalytics.iss   # -> dist/Pianalytics-3.1.0-windows-x64-setup.exe
 ```
 
 **Android** (`packaging/android`). A Kotlin app that is one WebView. The page is the web app plus Python:
@@ -244,7 +244,7 @@ and off, and the sustain pedal, through `MidiParser.kt`. Claude Code is off on A
 cd web && npm ci && npm run build && cd ..
 python packaging/android/build_bundle.py        # needs network the first time; cached in packaging/android/.cache
 python packaging/android/test_bundle.py         # the page in headless Chromium (pip install ./server playwright)
-cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=3.0.0   # JDK 17, Android SDK 34
+cd packaging/android && ./gradlew testReleaseUnitTest assembleRelease -PappVersion=3.1.0   # JDK 17, Android SDK 34
 ```
 
 Release signing reads `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -259,7 +259,7 @@ the tag, with the keystore kept outside the repository, and added to the release
 ```sh
 export ANDROID_KEYSTORE_FILE=~/.config/pianalytics-release/pianalytics-release.jks ANDROID_KEY_ALIAS=pianalytics
 export ANDROID_KEYSTORE_PASSWORD="$(cat ~/.config/pianalytics-release/keystore-password.txt)" ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-cd packaging/android && ./gradlew assembleRelease -PappVersion=3.0.0
+cd packaging/android && ./gradlew assembleRelease -PappVersion=3.1.0
 ```
 
 **Updates (Android).** `Updater.kt` checks the latest GitHub release when the app opens (at most every 6 hours).
@@ -286,6 +286,7 @@ To let the workflow sign and publish the APK itself, add those four secrets to t
 | Lesson flow in the browser (upload choice, Full AI course status through Plan and Generate, course page, per-section teaching modes, note-by-note, in-time takes, section done, player, replay, back buttons, play bars with pause, rewind and scrub in the player and every lesson step, a paused take, phone width) | Driven end to end in headless Chromium with the simulated pianist and the virtual keyboard; no console errors. Claude was replaced by a stand-in during those runs (a stub binary, or an injected runner returning valid plan and guide answers), so no real Claude run happened for the new flow. |
 | Note-by-note listening on a real piano (`listen` over USB MIDI) | **Not tested on hardware.** Tested with a fake MIDI port (`tests/test_live.py`). |
 | USB MIDI input (`MidiInputSource`) | **Not tested on hardware.** No MIDI device was connected during the build. Tested only by feeding mido messages to its callback from another thread and by the no-device error path. Unverified: port naming and selection on a real device, behaviour when the piano is switched off or unplugged mid-take, running status and note-on-velocity-0 handling from a real piano, real MIDI latency on Windows. |
+| The sound of the piano (`/ws/midi`, `web/src/audio/live.ts`) | With a fake USB piano and headless Chromium, from the key press reaching the server to the first sounding sample leaving the page's audio graph, 30 notes each: median 2 ms, maximum 5 ms, also with the page's main thread kept busy 12 ms of every frame (3.0.0, in a lesson: 6 and 12 ms; busy: 10 and 17 ms). **Not included, and not measured on hardware:** the USB and driver part, and the sound device's own buffer, for which the shortest one on offer is asked. On Android the direct route from the shell to the audio thread was tested with a stand-in for the shell only. |
 | Which piano and cable will be used | Unknown (the design note lists it as unverified). |
 | Claude-written guides | Four real one-step runs happened earlier in development (all produced valid guides). The two-step Full AI course (Plan then Generate) is tested with fake runners in pytest, and was run twice against the real CLI on 2026-12-19 with `claude-haiku-5-5` for both steps on an 8-bar generated study: both runs produced a valid plan and a guide that kept to it at the first attempt, and the second run was watched in the browser (the AI plan tab's live sections, progress, log and plan; the Library card's progress). Longer pieces, other models and the retry path have not been run for real. |
 | Updates | Windows: the updater is tested with a fake GitHub in pytest (download, checksum, tampered and unlisted files, restart, portable copies, switched off, offline), and its check, download and checksum were run against the real v2.2.0 release; the release workflow installs over an installed copy with `/relaunch=1` and checks that the app opens again. The full cycle on a person's PC (an installed 2.3.1 updating itself to a later release) has not happened yet, since 3.0 is the first release after it. Android: the rules are JVM unit-tested and the app compiles and passes lint; **the updater has not run on a device**. |

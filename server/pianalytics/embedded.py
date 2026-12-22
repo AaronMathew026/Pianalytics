@@ -60,6 +60,10 @@ class AndroidMidiSource(NoteSource):
         self._shell = shell
         self._sink: Sink | None = None
 
+    @property
+    def connected(self) -> bool:
+        return self._open_now
+
     def _connect(self) -> str:
         """Open the port; returns "" or what is wrong."""
         name = pick_port(json.loads(str(self._shell.midiInputs())), self.wanted)

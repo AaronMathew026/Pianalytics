@@ -79,7 +79,9 @@ def browser_command(url: str, profile: Path) -> list[str] | None:
     if exe is None:
         return None
     return [exe, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-            "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required", "--window-size=1280,860"]
+            "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required",
+            # the piano is heard at full speed behind other windows too
+            "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--window-size=1280,860"]
 
 
 def browser_env() -> dict[str, str]:
@@ -205,7 +207,9 @@ def main(argv: list[str] | None = None) -> int:
 
     updater = app.state.updater = Updater(data, __version__, exe_dir=Path(sys.executable).parent, auto=updates_on)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
-                                           ws="websockets-sansio", http="h11", loop="asyncio", lifespan="on"))
+                                           ws="websockets-sansio", ws_per_message_deflate=False, http="h11",
+                                           loop="asyncio", lifespan="on"))
+    sys.setswitchinterval(0.001)  # a note from the piano waits at most this long for busy Python threads, not 5 ms
     thread = threading.Thread(target=server.run, name="pianalytics-server", daemon=True)
     thread.start()
     deadline = time.monotonic() + 30

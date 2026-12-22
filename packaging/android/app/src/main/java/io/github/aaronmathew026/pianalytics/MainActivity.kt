@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        midi.closeMidi()
+        midi.release()
         web.destroy()
         super.onDestroy()
     }

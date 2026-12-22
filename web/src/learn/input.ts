@@ -37,7 +37,7 @@ export interface SocketHandlers {
   /** a take that ended with nothing to judge: no key was pressed, or it was stopped before the music began */
   discarded?: () => void;
   /** the USB piano: there, gone, or being waited for */
-  midi?: (state: 'connected' | 'disconnected' | 'waiting', port?: string) => void;
+  midi?: (state: 'connected' | 'disconnected' | 'waiting' | 'busy', port?: string) => void;
   pedal?: (down: boolean) => void;
   /** a take was paused at take time `time` */
   paused?: (time: number) => void;
@@ -111,7 +111,7 @@ export class PlaySocket {
         h.discarded?.();
         break;
       case 'midi':
-        h.midi?.(m.state as 'connected' | 'disconnected' | 'waiting', (m.port as string | null) ?? undefined);
+        h.midi?.(m.state as 'connected' | 'disconnected' | 'waiting' | 'busy', (m.port as string | null) ?? undefined);
         break;
       case 'pedal':
         h.pedal?.(m.down as boolean);

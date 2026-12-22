@@ -320,8 +320,8 @@ export interface RoleRouting {
 export type Widget = 'plan' | 'goal' | 'week' | 'reviews' | 'recent';
 export interface Settings {
   routing: Record<Role, RoleRouting>;
-  audio: { volume: number; reverb: number; play_target: boolean; play_input: boolean };
-  midi: { input_port: string | null; default_source: 'virtual' | 'simulator' | 'midi'; latency_ms: number; min_velocity: number; debounce_ms: number; follow: boolean };
+  audio: { volume: number; reverb: number; play_target: boolean };
+  midi: { input_port: string | null; default_source: 'virtual' | 'simulator' | 'midi'; latency_ms: number; min_velocity: number; debounce_ms: number; follow: boolean; muted: boolean; volume: number; buffer: 'short' | 'steady' };
   updates: { auto: boolean };
   appearance: {
     surface: 'graphite' | 'warm' | 'ink' | 'midnight';

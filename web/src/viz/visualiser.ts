@@ -6,6 +6,7 @@
 // pre-rendered once, drawing a frame costs well under 1 ms, so WebGL would add context-loss handling and
 // shader code for no measurable gain.
 import { noteName, solfegeName } from '../format';
+import { TOUCH } from '../platform';
 import { keyboardLayout, lowerBound, pitchRange, visibleRange, type KeyboardLayout, type TimelineNote } from './layout';
 
 // "Conservatory at dusk": the stage is always dark, whatever the page theme.
@@ -316,7 +317,8 @@ export class Stage {
   /** Static layers, drawn once per size change: lanes, white keys (bg); black keys, hit line (fg). */
   private buildStatic() {
     const { w, h } = this;
-    this.kbH = Math.round(Math.min(120, Math.max(56, h * 0.16)));
+    // keys to be played with fingers are drawn longer, where there is room
+    this.kbH = Math.round(TOUCH && h > 360 ? Math.min(190, h * 0.26) : Math.min(120, Math.max(56, h * 0.16)));
     this.hitY = h - this.kbH;
     this.pps = this.hitY / this.lookahead;
     this.kb = keyboardLayout(this.range[0], this.range[1], w);

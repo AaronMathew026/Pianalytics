@@ -42,4 +42,4 @@ HOST=${PIANALYTICS_HOST:-127.0.0.1}
 PORT=${PIANALYTICS_PORT:-8000}
 echo "Pianalytics: open http://$HOST:$PORT  (Ctrl+C to stop)"
 cd server
-exec "$PY" -m uvicorn --factory pianalytics.server:create_app --host "$HOST" --port "$PORT" --log-level warning
+exec "$PY" -m uvicorn --factory pianalytics.server:create_app --host "$HOST" --port "$PORT" --log-level warning --ws-per-message-deflate false

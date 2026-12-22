@@ -66,8 +66,7 @@ export interface EngineStats {
 export class PianoEngine {
   readonly sampleRate: number;
   readonly maxVoices: number;
-  private samples = new Map<number, Sample[]>(); // midi -> samples sorted by lo
-  private sampledNotes: number[] = [];
+  private bank: { samples: Map<number, Sample[]>; notes: number[] }; // midi -> samples sorted by lo
   private voices: Voice[] = [];
   private queue: PianoEvent[] = []; // sorted by frame
   private pedalDown = false;
@@ -78,8 +77,10 @@ export class PianoEngine {
   private maskCoef: number;
   private stealCoef: number;
 
-  constructor(sampleRate: number, maxVoices = 64) {
+  /** `sharing`: another engine whose samples this one plays too. */
+  constructor(sampleRate: number, maxVoices = 64, sharing?: PianoEngine) {
     this.sampleRate = sampleRate;
+    this.bank = sharing?.bank ?? { samples: new Map(), notes: [] };
     this.maxVoices = maxVoices;
     const coef = (s: number) => Math.exp(-1 / (s * sampleRate));
     this.releaseCoef = coef(RELEASE_S);
@@ -88,16 +89,17 @@ export class PianoEngine {
   }
 
   addSample(s: Sample): void {
-    const list = this.samples.get(s.midi) ?? [];
-    list.push(s);
+    const { samples } = this.bank;
+    const list = samples.get(s.midi) ?? [];
+    list.push({ ...s, data: trimmed(s.data, this.sampleRate) });
     list.sort((a, b) => a.lo - b.lo);
-    this.samples.set(s.midi, list);
-    this.sampledNotes = [...this.samples.keys()].sort((a, b) => a - b);
+    samples.set(s.midi, list);
+    this.bank.notes = [...samples.keys()].sort((a, b) => a - b);
   }
 
   get sampleCount(): number {
     let n = 0;
-    for (const l of this.samples.values()) n += l.length;
+    for (const l of this.bank.samples.values()) n += l.length;
     return n;
   }
 
@@ -160,11 +162,11 @@ export class PianoEngine {
   }
 
   private pickSample(note: number, velocity: number): Sample | undefined {
-    const notes = this.sampledNotes;
+    const { notes, samples } = this.bank;
     if (!notes.length) return undefined;
     let best = notes[0];
     for (const m of notes) if (Math.abs(m - note) < Math.abs(best - note) || (Math.abs(m - note) === Math.abs(best - note) && m > best)) best = m;
-    const layers = this.samples.get(best)!;
+    const layers = samples.get(best)!;
     return layers.find((s) => velocity >= s.lo && velocity <= s.hi) ?? layers.reduce((a, b) => (Math.abs(b.hi - velocity) < Math.abs(a.hi - velocity) ? b : a));
   }
 
@@ -258,6 +260,23 @@ export class PianoEngine {
     }
     voices.length = keep;
   }
+}
+
+const ONSET = 0.05; // of the attack's peak
+const LEAD_S = 0.001;
+/** The recording from a millisecond before the hammer is heard. What comes before is a few milliseconds of room, 25 on
+ * some notes, that would only delay the sound. A short ramp keeps the cut silent. */
+export function trimmed(data: Int16Array, sampleRate: number): Int16Array {
+  const n = Math.min(data.length, Math.round(sampleRate * 0.4));
+  let peak = 0;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(data[i]));
+  let at = 0;
+  while (at < n && Math.abs(data[at]) < peak * ONSET) at++;
+  const lead = Math.round(sampleRate * LEAD_S);
+  if (at <= lead || at >= n) return data;
+  const out = data.slice(at - lead);
+  for (let i = 0; i < lead; i++) out[i] = Math.round((out[i] * i) / lead);
+  return out;
 }
 
 /** Transparent below 0.8, smoothly limited to +-1 above. */

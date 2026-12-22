@@ -223,7 +223,7 @@ export function TimeStep({ ctx, step, drill, locked, onResult, onNext }: { ctx: 
   // the computer keyboard, clicks and taps during a take go to the server to be judged
   useEffect(() => {
     ctx.setSink((kind, pitch, velocity) => {
-      if (ctx.source !== 'midi' || settings.audio.play_input) ctx.sound(kind, pitch, velocity);
+      if (ctx.source !== 'midi') ctx.sound(kind, pitch, velocity);
       if (phaseRef.current === 'running') {
         if (ctx.source === 'virtual') socket.note(kind, pitch, velocity);
       } else if (kind === 'on') transport.stage.pressed.set(pitch, { verdict: 'pending', hand: 'R' });
